@@ -57,7 +57,7 @@ import {
   rruleForRepeat,
 } from './ics.ts';
 import { isValidTimeZone, utcToWall } from './time.ts';
-import { refreshSubscription } from './subscriptions.ts';
+import { assertFeedUrl, refreshSubscription, type ValidatedFeedUrl } from './subscriptions.ts';
 import { importIcsIntoCalendar } from './imports.ts';
 import { randomUUID } from 'node:crypto';
 
@@ -688,15 +688,11 @@ export function createApiRouter(db: Database, config: AppConfig): Router {
       res.status(400).json({ error: 'Name and URL are required' });
       return;
     }
-    let parsed: URL;
+    let validated: ValidatedFeedUrl;
     try {
-      parsed = new URL(sourceUrl);
-    } catch {
-      res.status(400).json({ error: 'Invalid feed URL' });
-      return;
-    }
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-      res.status(400).json({ error: 'Feed URL must use http or https' });
+      validated = await assertFeedUrl(sourceUrl, config);
+    } catch (error) {
+      res.status(400).json({ error: error instanceof Error ? error.message : 'Invalid feed URL' });
       return;
     }
     const timezone = text(req.body?.timezone, 64);
@@ -706,7 +702,7 @@ export function createApiRouter(db: Database, config: AppConfig): Router {
       color: normalizeColor(text(req.body?.color, 16)) ?? '#c76b4a',
       timezone: isValidTimeZone(timezone) ? timezone : req.user!.timezone,
       type: 'subscription',
-      sourceUrl: parsed.toString(),
+      sourceUrl: validated.url.toString(),
       refreshMinutes: config.subscriptionMinutes,
     });
     const refresh = await refreshSubscription(db, config, calendar);
