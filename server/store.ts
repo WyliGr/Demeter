@@ -308,6 +308,37 @@ export function listSubscriptions(db: Database): CalendarRow[] {
     .all() as unknown as CalendarRow[];
 }
 
+let savepointCounter = 0;
+
+/**
+ * Run fn atomically. Uses BEGIN IMMEDIATE when no transaction is active,
+ * otherwise a SAVEPOINT so callers can nest inside an outer transaction.
+ */
+export function withTransaction<T>(db: Database, fn: () => T): T {
+  if (!db.isTransaction) {
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const result = fn();
+      db.exec('COMMIT');
+      return result;
+    } catch (error) {
+      if (db.isTransaction) db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+  const name = `sp_${++savepointCounter}`;
+  db.exec(`SAVEPOINT ${name}`);
+  try {
+    const result = fn();
+    db.exec(`RELEASE SAVEPOINT ${name}`);
+    return result;
+  } catch (error) {
+    db.exec(`ROLLBACK TO SAVEPOINT ${name}`);
+    db.exec(`RELEASE SAVEPOINT ${name}`);
+    throw error;
+  }
+}
+
 export function bumpSyncToken(db: Database, calendarId: string): number {
   db.prepare('UPDATE calendars SET sync_token = sync_token + 1 WHERE id = ?').run(calendarId);
   const row = db.prepare('SELECT sync_token FROM calendars WHERE id = ?').get(calendarId) as
@@ -474,14 +505,129 @@ export function saveEvent(
   fixedToken?: number,
 ): { event: EventRow; changed: boolean } {
   const etag = createHash('sha1').update(raw).digest('hex');
-  const existing = getEventByResource(db, calendarId, resource);
-  if (existing && existing.deleted === 0 && existing.etag === etag) {
-    return { event: existing, changed: false };
-  }
+  return withTransaction(db, () => {
+    const existing = getEventByResource(db, calendarId, resource);
+    if (existing && existing.deleted === 0 && existing.etag === etag) {
+      return { event: existing, changed: false };
+    }
 
-  const now = Date.now();
-  const token = fixedToken ?? bumpSyncToken(db, calendarId);
-  if (existing) {
+    const now = Date.now();
+    const token = fixedToken ?? bumpSyncToken(db, calendarId);
+    if (existing) {
+      db.prepare(
+        `UPDATE events SET
+          uid = ?, etag = ?, raw = ?, summary = ?, description = ?, location = ?,
+          dtstart_utc = ?, dtend_utc = ?, start_date = ?, end_date = ?, start_local = ?,
+          end_local = ?, all_day = ?, tzid = ?, recurring = ?, rrule = ?, status = ?,
+          sequence = ?, component_count = ?, reminder_minutes = ?, last_modified = ?, change_seq = ?, deleted = 0,
+          updated_at = ?
+         WHERE id = ?`,
+      ).run(
+        meta.uid,
+        etag,
+        raw,
+        meta.summary,
+        meta.description,
+        meta.location,
+        meta.startUtc,
+        meta.endUtc,
+        meta.startDate,
+        meta.endDate,
+        meta.startLocal,
+        meta.endLocal,
+        meta.allDay ? 1 : 0,
+        meta.tzid,
+        meta.recurring ? 1 : 0,
+        meta.rrule,
+        meta.status,
+        meta.sequence,
+        meta.componentCount,
+        meta.reminderMinutes,
+        meta.lastModified,
+        token,
+        now,
+        existing.id,
+      );
+      return {
+        event: db.prepare('SELECT * FROM events WHERE id = ?').get(existing.id) as unknown as EventRow,
+        changed: true,
+      };
+    }
+
+    const id = cryptoRandomId();
+    db.prepare(
+      `INSERT INTO events
+        (id, calendar_id, resource, uid, etag, raw, summary, description, location,
+         dtstart_utc, dtend_utc, start_date, end_date, start_local, end_local, all_day,
+         tzid, recurring, rrule, status, sequence, component_count, reminder_minutes, last_modified,
+         change_seq, deleted, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
+    ).run(
+      id,
+      calendarId,
+      resource,
+      meta.uid,
+      etag,
+      raw,
+      meta.summary,
+      meta.description,
+      meta.location,
+      meta.startUtc,
+      meta.endUtc,
+      meta.startDate,
+      meta.endDate,
+      meta.startLocal,
+      meta.endLocal,
+      meta.allDay ? 1 : 0,
+      meta.tzid,
+      meta.recurring ? 1 : 0,
+      meta.rrule,
+      meta.status,
+      meta.sequence,
+      meta.componentCount,
+      meta.reminderMinutes,
+      meta.lastModified,
+      token,
+      now,
+      now,
+    );
+    return {
+      event: db.prepare('SELECT * FROM events WHERE id = ?').get(id) as unknown as EventRow,
+      changed: true,
+    };
+  });
+}
+
+export function deleteEventRecord(
+  db: Database,
+  event: EventRow,
+  fixedToken?: number,
+): boolean {
+  if (event.deleted) return false;
+  return withTransaction(db, () => {
+    const token = fixedToken ?? bumpSyncToken(db, event.calendar_id);
+    db.prepare(
+      'UPDATE events SET deleted = 1, change_seq = ?, updated_at = ? WHERE id = ?',
+    ).run(token, Date.now(), event.id);
+    return true;
+  });
+}
+
+export function updateEventRecord(
+  db: Database,
+  eventId: string,
+  raw: string,
+  meta: EventMeta,
+  fixedToken?: number,
+): EventRow {
+  const etag = createHash('sha1').update(raw).digest('hex');
+  return withTransaction(db, () => {
+    const existing = db.prepare('SELECT * FROM events WHERE id = ?').get(eventId) as
+      | EventRow
+      | undefined;
+    if (!existing) throw new Error('Event not found');
+    if (existing.etag === etag && existing.deleted === 0) return existing;
+    const token = fixedToken ?? bumpSyncToken(db, existing.calendar_id);
     db.prepare(
       `UPDATE events SET
         uid = ?, etag = ?, raw = ?, summary = ?, description = ?, location = ?,
@@ -513,114 +659,11 @@ export function saveEvent(
       meta.reminderMinutes,
       meta.lastModified,
       token,
-      now,
-      existing.id,
+      Date.now(),
+      eventId,
     );
-    return { event: db.prepare('SELECT * FROM events WHERE id = ?').get(existing.id) as unknown as EventRow, changed: true };
-  }
-
-  const id = cryptoRandomId();
-  db.prepare(
-    `INSERT INTO events
-      (id, calendar_id, resource, uid, etag, raw, summary, description, location,
-       dtstart_utc, dtend_utc, start_date, end_date, start_local, end_local, all_day,
-       tzid, recurring, rrule, status, sequence, component_count, reminder_minutes, last_modified,
-       change_seq, deleted, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
-  ).run(
-    id,
-    calendarId,
-    resource,
-    meta.uid,
-    etag,
-    raw,
-    meta.summary,
-    meta.description,
-    meta.location,
-    meta.startUtc,
-    meta.endUtc,
-    meta.startDate,
-    meta.endDate,
-    meta.startLocal,
-    meta.endLocal,
-    meta.allDay ? 1 : 0,
-    meta.tzid,
-    meta.recurring ? 1 : 0,
-    meta.rrule,
-    meta.status,
-    meta.sequence,
-    meta.componentCount,
-    meta.reminderMinutes,
-    meta.lastModified,
-    token,
-    now,
-    now,
-  );
-  return { event: db.prepare('SELECT * FROM events WHERE id = ?').get(id) as unknown as EventRow, changed: true };
-}
-
-export function deleteEventRecord(
-  db: Database,
-  event: EventRow,
-  fixedToken?: number,
-): boolean {
-  if (event.deleted) return false;
-  const token = fixedToken ?? bumpSyncToken(db, event.calendar_id);
-  db.prepare(
-    'UPDATE events SET deleted = 1, change_seq = ?, updated_at = ? WHERE id = ?',
-  ).run(token, Date.now(), event.id);
-  return true;
-}
-
-export function updateEventRecord(
-  db: Database,
-  eventId: string,
-  raw: string,
-  meta: EventMeta,
-  fixedToken?: number,
-): EventRow {
-  const existing = db.prepare('SELECT * FROM events WHERE id = ?').get(eventId) as
-    | EventRow
-    | undefined;
-  if (!existing) throw new Error('Event not found');
-  const etag = createHash('sha1').update(raw).digest('hex');
-  if (existing.etag === etag && existing.deleted === 0) return existing;
-  const token = fixedToken ?? bumpSyncToken(db, existing.calendar_id);
-  db.prepare(
-    `UPDATE events SET
-      uid = ?, etag = ?, raw = ?, summary = ?, description = ?, location = ?,
-      dtstart_utc = ?, dtend_utc = ?, start_date = ?, end_date = ?, start_local = ?,
-      end_local = ?, all_day = ?, tzid = ?, recurring = ?, rrule = ?, status = ?,
-      sequence = ?, component_count = ?, reminder_minutes = ?, last_modified = ?, change_seq = ?, deleted = 0,
-      updated_at = ?
-     WHERE id = ?`,
-  ).run(
-    meta.uid,
-    etag,
-    raw,
-    meta.summary,
-    meta.description,
-    meta.location,
-    meta.startUtc,
-    meta.endUtc,
-    meta.startDate,
-    meta.endDate,
-    meta.startLocal,
-    meta.endLocal,
-    meta.allDay ? 1 : 0,
-    meta.tzid,
-    meta.recurring ? 1 : 0,
-    meta.rrule,
-    meta.status,
-    meta.sequence,
-    meta.componentCount,
-    meta.reminderMinutes,
-    meta.lastModified,
-    token,
-    Date.now(),
-    eventId,
-  );
-  return db.prepare('SELECT * FROM events WHERE id = ?').get(eventId) as unknown as EventRow;
+    return db.prepare('SELECT * FROM events WHERE id = ?').get(eventId) as unknown as EventRow;
+  });
 }
 
 export function normalizeColor(color: string | undefined | null): string | null {
@@ -730,8 +773,7 @@ export function moveEventToCalendar(
 ): EventRow {
   if (event.calendar_id === targetCalendar.id) return event;
   const now = Date.now();
-  db.exec('BEGIN IMMEDIATE');
-  try {
+  withTransaction(db, () => {
     const oldToken = bumpSyncToken(db, event.calendar_id);
     const newToken = bumpSyncToken(db, targetCalendar.id);
     db.prepare(
@@ -773,11 +815,7 @@ export function moveEventToCalendar(
       event.created_at,
       now,
     );
-    db.exec('COMMIT');
-  } catch (error) {
-    db.exec('ROLLBACK');
-    throw error;
-  }
+  });
   return db.prepare('SELECT * FROM events WHERE id = ?').get(event.id) as unknown as EventRow;
 }
 
