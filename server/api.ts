@@ -3,7 +3,9 @@ import type { AppConfig } from './config.ts';
 import { USERNAME_RE } from './config.ts';
 import type { Database } from './db.ts';
 import {
-  LoginLimiter,
+  DUMMY_PASSWORD_HASH,
+  MAX_PASSWORD_LENGTH,
+  authLimiter,
   hashPassword,
   issueApiToken,
   issueSession,
@@ -19,6 +21,7 @@ import {
   deleteApiToken,
   deleteCalendarRecord,
   deleteEventRecord,
+  deleteUserApiTokens,
   deleteUserById,
   deleteUserSessions,
   getCalendarById,
@@ -43,6 +46,7 @@ import {
   updateUserPassword,
   updateUserProfile,
   normalizeColor,
+  withTransaction,
   type ApiTokenRow,
   type ApiTokenScope,
   type CalendarRow,
@@ -59,11 +63,10 @@ import {
   rruleForRepeat,
 } from './ics.ts';
 import { isValidTimeZone, utcToWall } from './time.ts';
-import { refreshSubscription } from './subscriptions.ts';
+import { assertFeedUrl, refreshSubscription, type ValidatedFeedUrl } from './subscriptions.ts';
 import { importIcsIntoCalendar } from './imports.ts';
 import { randomUUID } from 'node:crypto';
 
-const limiter = new LoginLimiter();
 const REPEATS = new Set(['none', 'daily', 'weekly', 'monthly', 'yearly', 'custom', 'keep']);
 
 interface CalendarDto {
@@ -296,40 +299,46 @@ export function createApiRouter(db: Database, config: AppConfig): Router {
     });
   });
 
-  router.post('/login', (req, res) => {
+  router.post('/login', async (req, res) => {
     const username = text(req.body?.username, 64);
     const password = typeof req.body?.password === 'string' ? req.body.password : '';
     if (!username || !password) {
       res.status(400).json({ error: 'Username and password are required' });
       return;
     }
-    const key = `${req.ip ?? 'unknown'}|${username.toLowerCase()}`;
-    if (!limiter.check(key)) {
+    const ip = req.ip ?? 'unknown';
+    if (!authLimiter.checkAttempt('login', ip, username, { ipLimit: 30, subjectLimit: 20 })) {
       res.status(429).json({ error: 'Too many login attempts. Try again later.' });
       return;
     }
+    if (password.length > MAX_PASSWORD_LENGTH) {
+      authLimiter.failAttempt('login', ip, username);
+      res.status(400).json({ error: 'Password is too long' });
+      return;
+    }
     const user = getUserByUsername(db, username);
-    if (!user || !verifyPassword(password, user.password_hash)) {
-      limiter.fail(key);
+    const valid = await verifyPassword(password, user?.password_hash ?? DUMMY_PASSWORD_HASH);
+    if (!user || !valid) {
+      authLimiter.failAttempt('login', ip, username);
       res.status(401).json({ error: 'Invalid username or password' });
       return;
     }
-    limiter.reset(key);
+    authLimiter.resetSubject('login', username);
     const token = issueSession(db, user.id, config.sessionDays);
     res.json({ token, user: toPublicUser(user) });
   });
 
-  router.post('/signup', (req, res) => {
+  router.post('/signup', async (req, res) => {
     if (!config.allowSignup) {
       res.status(403).json({ error: 'Account registration is disabled' });
       return;
     }
     const signupKey = `signup|${req.ip ?? 'unknown'}`;
-    if (!limiter.check(signupKey, 10, 60 * 60_000)) {
+    if (!authLimiter.check(signupKey, 10)) {
       res.status(429).json({ error: 'Too many accounts created from this address. Try again later.' });
       return;
     }
-    limiter.fail(signupKey);
+    authLimiter.fail(signupKey, 60 * 60_000);
     const username = text(req.body?.username, 32);
     const password = typeof req.body?.password === 'string' ? req.body.password : '';
     if (!USERNAME_RE.test(username)) {
@@ -338,7 +347,7 @@ export function createApiRouter(db: Database, config: AppConfig): Router {
       });
       return;
     }
-    if (password.length < 8 || password.length > 200) {
+    if (password.length < 8 || password.length > MAX_PASSWORD_LENGTH) {
       res.status(400).json({ error: 'Password must be 8-200 characters' });
       return;
     }
@@ -351,7 +360,7 @@ export function createApiRouter(db: Database, config: AppConfig): Router {
     const user = createUser(db, {
       username,
       displayName,
-      passwordHash: hashPassword(password),
+      passwordHash: await hashPassword(password),
       timezone: isValidTimeZone(timezone) ? timezone : 'UTC',
     });
     createCalendar(db, user.id, {
@@ -403,21 +412,30 @@ export function createApiRouter(db: Database, config: AppConfig): Router {
     res.json({ user: toPublicUser(user) });
   });
 
-  router.post('/password', (req, res) => {
+  router.post('/password', async (req, res) => {
+    const ip = req.ip ?? 'unknown';
+    const subject = String(req.user!.id);
+    if (!authLimiter.checkAttempt('password', ip, subject, { ipLimit: 20, subjectLimit: 10 })) {
+      res.status(429).json({ error: 'Too many password change attempts. Try again later.' });
+      return;
+    }
     const current = typeof req.body?.currentPassword === 'string' ? req.body.currentPassword : '';
     const next = typeof req.body?.newPassword === 'string' ? req.body.newPassword : '';
     const row = getUserById(db, req.user!.id);
-    if (!row || !verifyPassword(current, row.password_hash)) {
+    if (!row || !(await verifyPassword(current, row.password_hash))) {
+      authLimiter.failAttempt('password', ip, subject);
       res.status(401).json({ error: 'Current password is incorrect' });
       return;
     }
-    if (next.length < 8 || next.length > 200) {
+    if (next.length < 8 || next.length > MAX_PASSWORD_LENGTH) {
       res.status(400).json({ error: 'New password must be 8-200 characters' });
       return;
     }
-    updateUserPassword(db, req.user!.id, hashPassword(next));
+    updateUserPassword(db, req.user!.id, await hashPassword(next));
+    authLimiter.resetSubject('password', subject);
     // Keep this session; sign out everywhere else.
     deleteUserSessions(db, req.user!.id, hashToken(req.sessionToken!));
+    deleteUserApiTokens(db, req.user!.id);
     res.json({ ok: true });
   });
 
@@ -565,14 +583,14 @@ export function createApiRouter(db: Database, config: AppConfig): Router {
     res.json({ users: listUsersForAdmin(db).map(adminUserDto) });
   });
 
-  router.post('/users', requireAdmin, (req, res) => {
+  router.post('/users', requireAdmin, async (req, res) => {
     const username = text(req.body?.username, 32);
     const password = typeof req.body?.password === 'string' ? req.body.password : '';
     if (!USERNAME_RE.test(username)) {
       res.status(400).json({ error: 'Username must be 3-32 characters: letters, numbers, dot, dash or underscore' });
       return;
     }
-    if (password.length < 8 || password.length > 200) {
+    if (password.length < 8 || password.length > MAX_PASSWORD_LENGTH) {
       res.status(400).json({ error: 'Password must be 8-200 characters' });
       return;
     }
@@ -584,7 +602,7 @@ export function createApiRouter(db: Database, config: AppConfig): Router {
     const user = createUser(db, {
       username,
       displayName: text(req.body?.displayName, 80) || username,
-      passwordHash: hashPassword(password),
+      passwordHash: await hashPassword(password),
       timezone: isValidTimeZone(timezone) ? timezone : 'UTC',
       isAdmin: Boolean(req.body?.isAdmin),
     });
@@ -646,19 +664,20 @@ export function createApiRouter(db: Database, config: AppConfig): Router {
     res.json({ user: adminUserDto(row) });
   });
 
-  router.post('/users/:id/password', requireAdmin, (req, res) => {
+  router.post('/users/:id/password', requireAdmin, async (req, res) => {
     const target = getUserById(db, Number(req.params.id));
     if (!target) {
       res.status(404).json({ error: 'User not found' });
       return;
     }
     const password = typeof req.body?.password === 'string' ? req.body.password : '';
-    if (password.length < 8 || password.length > 200) {
+    if (password.length < 8 || password.length > MAX_PASSWORD_LENGTH) {
       res.status(400).json({ error: 'Password must be 8-200 characters' });
       return;
     }
-    updateUserPassword(db, target.id, hashPassword(password));
+    updateUserPassword(db, target.id, await hashPassword(password));
     deleteUserSessions(db, target.id);
+    deleteUserApiTokens(db, target.id);
     res.json({ ok: true });
   });
 
@@ -708,15 +727,11 @@ export function createApiRouter(db: Database, config: AppConfig): Router {
       res.status(400).json({ error: 'Name and URL are required' });
       return;
     }
-    let parsed: URL;
+    let validated: ValidatedFeedUrl;
     try {
-      parsed = new URL(sourceUrl);
-    } catch {
-      res.status(400).json({ error: 'Invalid feed URL' });
-      return;
-    }
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-      res.status(400).json({ error: 'Feed URL must use http or https' });
+      validated = await assertFeedUrl(sourceUrl, config);
+    } catch (error) {
+      res.status(400).json({ error: error instanceof Error ? error.message : 'Invalid feed URL' });
       return;
     }
     const timezone = text(req.body?.timezone, 64);
@@ -731,7 +746,7 @@ export function createApiRouter(db: Database, config: AppConfig): Router {
       color: normalizeColor(rawColor) ?? '#c76b4a',
       timezone: isValidTimeZone(timezone) ? timezone : req.user!.timezone,
       type: 'subscription',
-      sourceUrl: parsed.toString(),
+      sourceUrl: validated.url.toString(),
       refreshMinutes: config.subscriptionMinutes,
     });
     const refresh = await refreshSubscription(db, config, calendar);
@@ -1043,33 +1058,36 @@ export function createApiRouter(db: Database, config: AppConfig): Router {
     const meta = extractMeta(raw, timing.tzid);
     meta.startUtc = timing.startUtc;
     meta.endUtc = timing.endUtc;
-    updateEventRecord(db, event.id, raw, meta);
 
-    const newest = getEventByIdForUser(db, event.id, req.user!.id)!.event;
     const targetCalendarId =
       typeof req.body?.calendarId === 'string' && req.body.calendarId !== calendar.id
         ? req.body.calendarId
         : null;
-    if (!targetCalendarId) {
-      res.json({ event: { id: event.id, calendarId: calendar.id } });
+    if (targetCalendarId) {
+      const target = getCalendarById(db, targetCalendarId);
+      if (!target || target.user_id !== req.user!.id) {
+        res.status(404).json({ error: 'Target calendar not found' });
+        return;
+      }
+      if (target.type !== 'local') {
+        res.status(403).json({ error: 'Cannot move into a read-only calendar' });
+        return;
+      }
+      const conflict = getEventByResource(db, target.id, event.resource);
+      if (conflict && !conflict.deleted) {
+        res.status(409).json({ error: 'The target calendar already has this event' });
+        return;
+      }
+      const moved = withTransaction(db, () => {
+        updateEventRecord(db, event.id, raw, meta);
+        const newest = getEventByIdForUser(db, event.id, req.user!.id)!.event;
+        return moveEventToCalendar(db, newest, target);
+      });
+      res.json({ event: { id: moved.id, calendarId: moved.calendar_id } });
       return;
     }
-    const target = getCalendarById(db, targetCalendarId);
-    if (!target || target.user_id !== req.user!.id) {
-      res.status(404).json({ error: 'Target calendar not found' });
-      return;
-    }
-    if (target.type !== 'local') {
-      res.status(403).json({ error: 'Cannot move into a read-only calendar' });
-      return;
-    }
-    const conflict = getEventByResource(db, target.id, event.resource);
-    if (conflict && !conflict.deleted) {
-      res.status(409).json({ error: 'The target calendar already has this event' });
-      return;
-    }
-    const moved = moveEventToCalendar(db, newest, target);
-    res.json({ event: { id: moved.id, calendarId: moved.calendar_id } });
+    updateEventRecord(db, event.id, raw, meta);
+    res.json({ event: { id: event.id, calendarId: calendar.id } });
   });
 
   router.delete('/events/:id', (req, res) => {

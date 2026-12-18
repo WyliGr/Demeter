@@ -23,6 +23,7 @@ import {
   saveEvent,
   searchEvents,
   updateEventRecord,
+  withTransaction,
   type ApiTokenScope,
   type CalendarRow,
   type EventRow,
@@ -660,7 +661,6 @@ function registerTools(
       const meta = extractMeta(raw, timing.tzid);
       meta.startUtc = timing.startUtc;
       meta.endUtc = timing.endUtc;
-      updateEventRecord(db, event.id, raw, meta);
 
       if (input.calendarId && input.calendarId !== calendar.id) {
         const target = getCalendarById(db, input.calendarId);
@@ -676,11 +676,15 @@ function registerTools(
         if (conflict && !conflict.deleted) {
           return fail('The target calendar already has this event');
         }
-        const newest = getEventByIdForUser(db, event.id, user.id)!.event;
-        const moved = moveEventToCalendar(db, newest, target);
+        const moved = withTransaction(db, () => {
+          updateEventRecord(db, event.id, raw, meta);
+          const newest = getEventByIdForUser(db, event.id, user.id)!.event;
+          return moveEventToCalendar(db, newest, target);
+        });
         return ok({ event: eventDetails(moved, target) });
       }
 
+      updateEventRecord(db, event.id, raw, meta);
       const updated = getEventByIdForUser(db, event.id, user.id)!;
       return ok({ event: eventDetails(updated.event, updated.calendar) });
     },

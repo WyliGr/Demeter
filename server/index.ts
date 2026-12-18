@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { loadConfig } from './config.ts';
 import { closeDatabase, openDatabase } from './db.ts';
-import { cleanupSessions, hashPassword } from './auth.ts';
+import { authLimiter, cleanupSessions, hashPassword } from './auth.ts';
 import { countUsers, createCalendar, createUser } from './store.ts';
 import { createApp } from './app.ts';
 import { startSubscriptionScheduler, waitForInFlightRefreshes } from './subscriptions.ts';
@@ -14,7 +14,7 @@ if (countUsers(db) === 0) {
   const user = createUser(db, {
     username: config.adminUsername,
     displayName: config.adminUsername,
-    passwordHash: hashPassword(config.adminPassword),
+    passwordHash: await hashPassword(config.adminPassword),
     timezone: 'UTC',
     isAdmin: true,
   });
@@ -44,7 +44,10 @@ const server = app.listen(config.port, config.host, () => {
 });
 
 const stopScheduler = startSubscriptionScheduler(db, config);
-const sessionTimer = setInterval(() => cleanupSessions(db), 6 * 60 * 60_000);
+const sessionTimer = setInterval(() => {
+  cleanupSessions(db);
+  authLimiter.prune();
+}, 6 * 60 * 60_000);
 sessionTimer.unref();
 
 let shuttingDown = false;

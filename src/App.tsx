@@ -224,13 +224,14 @@ export default function App() {
       setEvents([]);
       return;
     }
+    const hiddenSet = new Set(hiddenKey ? hiddenKey.split(',') : []);
     let cancelled = false;
     setLoadingEvents(true);
     (async () => {
       const unauthorized: Account[] = [];
       const settled = await Promise.allSettled(
         accounts.map(async (account) => {
-          const calendars = account.calendars.filter((calendar) => !hidden.includes(calendar.id));
+          const calendars = account.calendars.filter((calendar) => !hiddenSet.has(calendar.id));
           if (calendars.length === 0) return [] as UiEvent[];
           const response = await api.events(
             account.token,
@@ -269,9 +270,7 @@ export default function App() {
         }
       });
       nextEvents.sort((a, b) => {
-        const aStart = typeof a.start === 'number' ? a.start : Date.parse(`${a.start}T00:00:00`);
-        const bStart = typeof b.start === 'number' ? b.start : Date.parse(`${b.start}T00:00:00`);
-        return aStart - bStart;
+        return eventStart(a.start).getTime() - eventStart(b.start).getTime();
       });
       setEvents(nextEvents);
       setLoadingEvents(false);
@@ -288,7 +287,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [accounts, hidden, hiddenKey, rangeStart, rangeEnd, eventsVersion, bootState, addToast]);
+  }, [accounts, hiddenKey, rangeStart, rangeEnd, eventsVersion, bootState, addToast]);
 
   useEffect(() => {
     if (accounts.length === 0) return;
@@ -307,6 +306,91 @@ export default function App() {
       document.removeEventListener('visibilitychange', onVisible);
     };
   }, [accounts.length]);
+
+  const allCalendars = useMemo(
+    () => accounts.flatMap((account) => account.calendars),
+    [accounts],
+  );
+  const writable = useMemo(
+    () =>
+      accounts.flatMap((account) =>
+        account.calendars
+          .filter((calendar) => calendar.type === 'local')
+          .map((calendar) => ({ account, calendar })),
+      ),
+    [accounts],
+  );
+  const preferredCalendar = useMemo(
+    () =>
+      writable.find((item) => item.account.user.id === activeAccountId) ?? writable[0] ?? null,
+    [writable, activeAccountId],
+  );
+  const editingCalendar = calendarModal?.editingId
+    ? allCalendars.find((calendar) => calendar.id === calendarModal.editingId)
+    : undefined;
+  const connectionAccount = connectionAccountId
+    ? accounts.find((account) => account.user.id === connectionAccountId) ?? null
+    : null;
+  const settingsAccount = settingsAccountId
+    ? accounts.find((account) => account.user.id === settingsAccountId) ?? null
+    : null;
+  const usersAccount = usersAccountId
+    ? accounts.find((account) => account.user.id === usersAccountId) ?? null
+    : null;
+  const importCalendar = importTarget
+    ? allCalendars.find((calendar) => calendar.id === importTarget.calendarId)
+    : null;
+
+  const shiftPeriod = useCallback(
+    (direction: number) => {
+      if (view === 'month') setCursor((current) => addMonths(current, direction));
+      else if (view === 'year') setCursor((current) => addMonths(current, 12 * direction));
+      else if (view === 'week') setCursor((current) => addDays(current, 7 * direction));
+      else setCursor((current) => addDays(current, direction));
+    },
+    [view],
+  );
+
+  const openCreate = useCallback(
+    (start: Date, end: Date, allDay = false) => {
+      if (!preferredCalendar) {
+        setCalendarModal({ accountId: activeAccountId ?? undefined, tab: 'calendar' });
+        addToast('Create a local calendar before adding an event.', 'info');
+        return;
+      }
+      const endDate = allDay
+        ? dateKey(addDays(start, Math.max(1, Math.round((end.getTime() - start.getTime()) / 86_400_000)) - 1))
+        : toLocalInput(end);
+      setEventDraft({
+        mode: 'create',
+        accountId: preferredCalendar.account.user.id,
+        calendarId: preferredCalendar.calendar.id,
+        title: '',
+        description: '',
+        location: '',
+        allDay,
+        startInput: allDay ? dateKey(start) : toLocalInput(start),
+        endInput: allDay ? endDate : toLocalInput(end),
+        repeat: 'none',
+        reminder: null,
+      });
+      setSidebarOpen(false);
+    },
+    [preferredCalendar, activeAccountId, addToast],
+  );
+
+  const createNow = useCallback(() => {
+    const today = new Date();
+    const now = new Date();
+    now.setSeconds(0, 0);
+    now.setMinutes(Math.ceil(now.getMinutes() / 30) * 30);
+    let start = now;
+    if (now.getHours() >= 23 || now.getDate() !== today.getDate()) {
+      start = addDays(today, 1);
+      start.setHours(9, 0, 0, 0);
+    }
+    openCreate(start, new Date(start.getTime() + 3_600_000));
+  }, [openCreate]);
 
   useEffect(() => {
     const handler = (event: globalThis.KeyboardEvent) => {
@@ -342,41 +426,7 @@ export default function App() {
     };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
-  });
-
-  const allCalendars = useMemo(
-    () => accounts.flatMap((account) => account.calendars),
-    [accounts],
-  );
-  const writable = useMemo(
-    () =>
-      accounts.flatMap((account) =>
-        account.calendars
-          .filter((calendar) => calendar.type === 'local')
-          .map((calendar) => ({ account, calendar })),
-      ),
-    [accounts],
-  );
-  const preferredCalendar = useMemo(
-    () =>
-      writable.find((item) => item.account.user.id === activeAccountId) ?? writable[0] ?? null,
-    [writable, activeAccountId],
-  );
-  const editingCalendar = calendarModal?.editingId
-    ? allCalendars.find((calendar) => calendar.id === calendarModal.editingId)
-    : undefined;
-  const connectionAccount = connectionAccountId
-    ? accounts.find((account) => account.user.id === connectionAccountId) ?? null
-    : null;
-  const settingsAccount = settingsAccountId
-    ? accounts.find((account) => account.user.id === settingsAccountId) ?? null
-    : null;
-  const usersAccount = usersAccountId
-    ? accounts.find((account) => account.user.id === usersAccountId) ?? null
-    : null;
-  const importCalendar = importTarget
-    ? allCalendars.find((calendar) => calendar.id === importTarget.calendarId)
-    : null;
+  }, [shiftPeriod, createNow]);
 
   async function handleLogin(result: LoginResponse) {
     const calendars = await api.calendars(result.token);
@@ -433,44 +483,6 @@ export default function App() {
         ? current.filter((id) => id !== calendarId)
         : [...current, calendarId],
     );
-  }
-
-  function openCreate(start: Date, end: Date, allDay = false) {
-    if (!preferredCalendar) {
-      setCalendarModal({ accountId: activeAccountId ?? undefined, tab: 'calendar' });
-      addToast('Create a local calendar before adding an event.', 'info');
-      return;
-    }
-    const endDate = allDay
-      ? dateKey(addDays(start, Math.max(1, Math.round((end.getTime() - start.getTime()) / 86_400_000)) - 1))
-      : toLocalInput(end);
-    setEventDraft({
-      mode: 'create',
-      accountId: preferredCalendar.account.user.id,
-      calendarId: preferredCalendar.calendar.id,
-      title: '',
-      description: '',
-      location: '',
-      allDay,
-      startInput: allDay ? dateKey(start) : toLocalInput(start),
-      endInput: allDay ? endDate : toLocalInput(end),
-      repeat: 'none',
-      reminder: null,
-    });
-    setSidebarOpen(false);
-  }
-
-  function createNow() {
-    const today = new Date();
-    const now = new Date();
-    now.setSeconds(0, 0);
-    now.setMinutes(Math.ceil(now.getMinutes() / 30) * 30);
-    let start = now;
-    if (now.getHours() >= 23 || now.getDate() !== today.getDate()) {
-      start = addDays(today, 1);
-      start.setHours(9, 0, 0, 0);
-    }
-    openCreate(start, new Date(start.getTime() + 3_600_000));
   }
 
   function createOnDay(day: Date) {
@@ -740,13 +752,6 @@ export default function App() {
     replaceCalendar(accountId, result.calendar);
     if (result.refresh.ok) setEventsVersion((value) => value + 1);
     return result.refresh;
-  }
-
-  function shiftPeriod(direction: number) {
-    if (view === 'month') setCursor(addMonths(cursor, direction));
-    else if (view === 'year') setCursor(addMonths(cursor, 12 * direction));
-    else if (view === 'week') setCursor(addDays(cursor, 7 * direction));
-    else setCursor(addDays(cursor, direction));
   }
 
   function selectDate(date: Date) {

@@ -1,4 +1,5 @@
-import { randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
+import { randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
+import { promisify } from 'node:util';
 import type { NextFunction, Request, Response } from 'express';
 import type { Database } from './db.ts';
 import {
@@ -38,19 +39,32 @@ export function toPublicUser(user: UserRow): PublicUser {
   };
 }
 
-export function hashPassword(password: string): string {
+export const MAX_PASSWORD_LENGTH = 200;
+
+// Precomputed scrypt hash (16-byte salt, 64-byte hash) used to equalize
+// timing between known and unknown usernames during login.
+export const DUMMY_PASSWORD_HASH =
+  'scrypt$7ee4f47d249ec0eebb4c1789631a3831$3bfe8137398ff1a49bd453f1ca5e15d72bcf4252717d954f3d71285fa99b2a1ef4b20470b6836729c485c9bbe5aa30aa25b71934bcebe4e3985044c6887ed87c';
+
+const scryptAsync = promisify(scrypt);
+
+export async function hashPassword(password: string): Promise<string> {
+  if (password.length > MAX_PASSWORD_LENGTH) {
+    throw new Error(`Password must be at most ${MAX_PASSWORD_LENGTH} characters`);
+  }
   const salt = randomBytes(16);
-  const hash = scryptSync(password, salt, 64);
+  const hash = (await scryptAsync(password, salt, 64)) as Buffer;
   return `scrypt$${salt.toString('hex')}$${hash.toString('hex')}`;
 }
 
-export function verifyPassword(password: string, stored: string): boolean {
+export async function verifyPassword(password: string, stored: string): Promise<boolean> {
+  if (password.length > MAX_PASSWORD_LENGTH) return false;
   const parts = stored.split('$');
   if (parts.length !== 3 || parts[0] !== 'scrypt') return false;
   try {
     const salt = Buffer.from(parts[1], 'hex');
     const expected = Buffer.from(parts[2], 'hex');
-    const actual = scryptSync(password, salt, expected.length);
+    const actual = (await scryptAsync(password, salt, expected.length)) as Buffer;
     return actual.length === expected.length && timingSafeEqual(actual, expected);
   } catch {
     return false;
@@ -165,62 +179,64 @@ function unauthorized(res: Response): void {
   res.status(401).send('Authentication required');
 }
 
-let davLimiter: LoginLimiter | null = null;
-
-function getDavLimiter(): LoginLimiter {
-  if (!davLimiter) davLimiter = new LoginLimiter();
-  return davLimiter;
-}
-
 export function requireDavUser(
   db: Database,
 ): (req: Request, res: Response, next: NextFunction) => void {
-  return (req, res, next) => {
-    const header = req.headers.authorization || '';
-    const basic = /^Basic\s+(.+)$/i.exec(header);
-    if (!basic) {
-      const token = bearerToken(req);
-      if (token) {
-        const user = sessionUser(db, token);
-        if (user) {
-          req.user = toPublicUser(user);
-          next();
-          return;
-        }
-      }
-      unauthorized(res);
-      return;
-    }
-    let decoded = '';
+  return async (req, res, next) => {
     try {
-      decoded = Buffer.from(basic[1], 'base64').toString('utf8');
-    } catch {
-      unauthorized(res);
-      return;
+      const header = req.headers.authorization || '';
+      const basic = /^Basic\s+(.+)$/i.exec(header);
+      if (!basic) {
+        const token = bearerToken(req);
+        if (token) {
+          const user = sessionUser(db, token);
+          if (user) {
+            req.user = toPublicUser(user);
+            next();
+            return;
+          }
+        }
+        unauthorized(res);
+        return;
+      }
+      let decoded = '';
+      try {
+        decoded = Buffer.from(basic[1], 'base64').toString('utf8');
+      } catch {
+        unauthorized(res);
+        return;
+      }
+      const separator = decoded.indexOf(':');
+      if (separator < 0) {
+        unauthorized(res);
+        return;
+      }
+      const username = decoded.slice(0, separator);
+      const password = decoded.slice(separator + 1);
+      const ip = req.ip ?? 'unknown';
+      if (!authLimiter.checkAttempt('dav', ip, username, { ipLimit: 60, subjectLimit: 30 })) {
+        res.setHeader('WWW-Authenticate', 'Basic realm="Demeter CalDAV", charset="UTF-8"');
+        res.status(429).send('Too many authentication attempts');
+        return;
+      }
+      if (password.length > MAX_PASSWORD_LENGTH) {
+        authLimiter.failAttempt('dav', ip, username);
+        unauthorized(res);
+        return;
+      }
+      const user = getUserByUsername(db, username);
+      const valid = await verifyPassword(password, user?.password_hash ?? DUMMY_PASSWORD_HASH);
+      if (!user || !valid) {
+        authLimiter.failAttempt('dav', ip, username);
+        unauthorized(res);
+        return;
+      }
+      authLimiter.resetSubject('dav', username);
+      req.user = toPublicUser(user);
+      next();
+    } catch (error) {
+      next(error);
     }
-    const separator = decoded.indexOf(':');
-    if (separator < 0) {
-      unauthorized(res);
-      return;
-    }
-    const username = decoded.slice(0, separator);
-    const password = decoded.slice(separator + 1);
-    const key = `dav|${req.ip ?? 'unknown'}|${username.toLowerCase()}`;
-    const limiter = getDavLimiter();
-    if (!limiter.check(key, 30)) {
-      res.setHeader('WWW-Authenticate', 'Basic realm="Demeter CalDAV", charset="UTF-8"');
-      res.status(429).send('Too many authentication attempts');
-      return;
-    }
-    const user = getUserByUsername(db, username);
-    if (!user || !verifyPassword(password, user.password_hash)) {
-      limiter.fail(key);
-      unauthorized(res);
-      return;
-    }
-    limiter.reset(key);
-    req.user = toPublicUser(user);
-    next();
   };
 }
 
@@ -235,25 +251,45 @@ export function userById(db: Database, id: number): PublicUser | undefined {
 
 export class LoginLimiter {
   private attempts = new Map<string, { count: number; resetAt: number }>();
+  private maxEntries: number;
 
-  check(key: string, limit = 20, windowMs = 15 * 60_000): boolean {
-    const now = Date.now();
+  constructor(maxEntries = 10_000) {
+    this.maxEntries = maxEntries;
+  }
+
+  get size(): number {
+    return this.attempts.size;
+  }
+
+  clear(): void {
+    this.attempts.clear();
+  }
+
+  check(key: string, limit = 20): boolean {
     const entry = this.attempts.get(key);
-    if (!entry || entry.resetAt <= now) {
-      this.attempts.set(key, { count: 0, resetAt: now + windowMs });
+    if (!entry) return true;
+    if (entry.resetAt <= Date.now()) {
+      this.attempts.delete(key);
       return true;
     }
     return entry.count < limit;
   }
 
-  fail(key: string): void {
-    const entry = this.attempts.get(key);
+  fail(key: string, windowMs = 15 * 60_000): void {
     const now = Date.now();
-    if (!entry || entry.resetAt <= now) {
-      this.attempts.set(key, { count: 1, resetAt: now + 15 * 60_000 });
-    } else {
+    const entry = this.attempts.get(key);
+    if (entry && entry.resetAt > now) {
       entry.count += 1;
+      return;
     }
+    if (!this.attempts.has(key)) {
+      if (this.attempts.size >= this.maxEntries) this.prune();
+      if (this.attempts.size >= this.maxEntries) {
+        const oldest = this.attempts.keys().next().value;
+        if (oldest !== undefined) this.attempts.delete(oldest);
+      }
+    }
+    this.attempts.set(key, { count: 1, resetAt: now + windowMs });
   }
 
   reset(key: string): void {
@@ -266,4 +302,29 @@ export class LoginLimiter {
       if (value.resetAt <= now) this.attempts.delete(key);
     }
   }
+
+  checkAttempt(
+    scope: string,
+    ip: string,
+    subject: string,
+    opts?: { ipLimit?: number; subjectLimit?: number },
+  ): boolean {
+    const ipLimit = opts?.ipLimit ?? 30;
+    const subjectLimit = opts?.subjectLimit ?? 20;
+    return (
+      this.check(`${scope}:ip:${ip}`, ipLimit) &&
+      this.check(`${scope}:user:${subject.toLowerCase()}`, subjectLimit)
+    );
+  }
+
+  failAttempt(scope: string, ip: string, subject: string, windowMs = 15 * 60_000): void {
+    this.fail(`${scope}:ip:${ip}`, windowMs);
+    this.fail(`${scope}:user:${subject.toLowerCase()}`, windowMs);
+  }
+
+  resetSubject(scope: string, subject: string): void {
+    this.attempts.delete(`${scope}:user:${subject.toLowerCase()}`);
+  }
 }
+
+export const authLimiter = new LoginLimiter();

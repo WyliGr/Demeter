@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import path from 'node:path';
+import { MAX_PASSWORD_LENGTH } from './auth.ts';
 
 export const APP_VERSION = '1.1.0';
 
@@ -43,6 +44,9 @@ export function loadConfig(): AppConfig {
     );
   }
   const envPassword = process.env.DEMETER_ADMIN_PASSWORD || '';
+  if (envPassword && envPassword.length > MAX_PASSWORD_LENGTH) {
+    throw new Error(`DEMETER_ADMIN_PASSWORD must be at most ${MAX_PASSWORD_LENGTH} characters`);
+  }
   const adminPassword = envPassword || crypto.randomBytes(16).toString('base64url');
   const port = envInt('DEMETER_PORT', envInt('PORT', 5232));
 
@@ -56,7 +60,7 @@ export function loadConfig(): AppConfig {
     adminUsername,
     adminPassword,
     adminPasswordFromEnv: Boolean(envPassword),
-    allowSignup: envBool('DEMETER_ALLOW_SIGNUP', true),
+    allowSignup: envBool('DEMETER_ALLOW_SIGNUP', false),
     allowPrivateFeeds: envBool('DEMETER_ALLOW_PRIVATE_FEEDS', false),
     trustProxy: envBool('DEMETER_TRUST_PROXY', false),
     sessionDays: envInt('DEMETER_SESSION_DAYS', 30),
