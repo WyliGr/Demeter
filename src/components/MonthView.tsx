@@ -7,6 +7,7 @@ import {
   dateKey,
   eventEnd,
   eventStart,
+  formatMonthYear,
   formatTime,
   isToday,
   startOfDay,
@@ -72,19 +73,21 @@ export function MonthView({
   );
 
   return (
-    <div className="calendar-panel relative">
+    <div className="calendar-panel relative" role="grid" aria-label={formatMonthYear(cursor)}>
       {loading ? (
         <div className="calendar-loading">
           <span className="loading loading-spinner loading-xs text-primary/70" />
         </div>
       ) : null}
-      <div className="month-weekdays">
+      <div className="month-weekdays" role="row">
         {['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((day) => (
-          <div key={day}>{day}</div>
+          <div key={day} role="columnheader">{day}</div>
         ))}
       </div>
-      <div className="month-grid">
-        {days.map((day) => {
+      <div className="month-grid" role="rowgroup">
+        {Array.from({ length: days.length / 7 }, (_, weekIndex) => (
+          <div className="month-week" role="row" key={weekIndex}>
+            {days.slice(weekIndex * 7, weekIndex * 7 + 7).map((day) => {
           const key = dateKey(day);
           const items = byDay.get(key) ?? [];
           const outside = day.getMonth() !== cursor.getMonth();
@@ -195,7 +198,9 @@ export function MonthView({
               </div>
             </div>
           );
-        })}
+            })}
+          </div>
+        ))}
       </div>
     </div>
   );

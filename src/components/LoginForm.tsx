@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useId, useState, type FormEvent } from 'react';
 import { ArrowRight, Eye, EyeOff } from 'lucide-react';
 import { api, ApiError } from '../api.ts';
 import type { LoginResponse, ServerConfig } from '../types.ts';
@@ -18,6 +18,7 @@ export function LoginForm({ config, onSuccess, onCancel, compact = false }: Logi
   const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const passwordId = useId();
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -91,10 +92,11 @@ export function LoginForm({ config, onSuccess, onCancel, compact = false }: Logi
           </label>
         ) : null}
 
-        <label className="block">
-          <span className="field-label">Password</span>
+        <div className="block">
+          <label className="field-label" htmlFor={passwordId}>Password</label>
           <span className="relative block">
             <input
+              id={passwordId}
               className="input w-full pr-10"
               type={showPassword ? 'text' : 'password'}
               value={password}
@@ -111,7 +113,7 @@ export function LoginForm({ config, onSuccess, onCancel, compact = false }: Logi
               {showPassword ? <EyeOff size={15} /> : <Eye size={15} />}
             </button>
           </span>
-        </label>
+        </div>
 
         {error ? <div className="alert alert-error alert-soft py-2 text-xs">{error}</div> : null}
 

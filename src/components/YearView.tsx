@@ -18,7 +18,7 @@ interface YearViewProps {
   onShowMonth: (month: Date) => void;
 }
 
-export function YearView({ cursor, events, onShowDay, onShowMonth }: YearViewProps) {
+export function YearView({ cursor, events, loading, onShowDay, onShowMonth }: YearViewProps) {
   const year = cursor.getFullYear();
   const today = new Date();
 
@@ -47,6 +47,11 @@ export function YearView({ cursor, events, onShowDay, onShowMonth }: YearViewPro
 
   return (
     <div className="calendar-panel week-panel year-panel">
+      {loading ? (
+        <div className="calendar-loading">
+          <span className="loading loading-spinner loading-xs text-primary/70" />
+        </div>
+      ) : null}
       <div className="year-scroll">
         <div className="year-grid">
           {months.map((month) => {

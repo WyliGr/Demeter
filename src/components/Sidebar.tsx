@@ -273,6 +273,27 @@ export function Sidebar(props: SidebarProps) {
     onCloseMobile,
   } = props;
 
+  useEffect(() => {
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target as Node | null;
+      document.querySelectorAll<HTMLDetailsElement>('details.dropdown[open]').forEach((details) => {
+        if (!target || !details.contains(target)) details.removeAttribute('open');
+      });
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      document
+        .querySelectorAll<HTMLDetailsElement>('details.dropdown[open]')
+        .forEach((details) => details.removeAttribute('open'));
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, []);
+
   return (
     <>
       {mobileOpen ? (
