@@ -111,12 +111,15 @@ function parseBody(req: Request): Record<string, unknown> {
   }
 }
 
-function findFirst(value: unknown, key: string): unknown {
+const MAX_XML_DEPTH = 32;
+
+function findFirst(value: unknown, key: string, depth = 0): unknown {
+  if (depth > MAX_XML_DEPTH) return undefined;
   if (!value || typeof value !== 'object') return undefined;
   const record = value as Record<string, unknown>;
   if (Object.prototype.hasOwnProperty.call(record, key)) return record[key];
   for (const child of Object.values(record)) {
-    const found = findFirst(child, key);
+    const found = findFirst(child, key, depth + 1);
     if (found !== undefined) return found;
   }
   return undefined;
@@ -411,8 +414,6 @@ export function createDavRouter(db: Database, config: AppConfig): Router {
     mkcalendar(path: string, handler: (req: Request, res: Response) => void): void;
   };
 
-  router.use(express.raw({ type: () => true, limit: '10mb' }));
-
   router.use((req, res, next) => {
     res.setHeader('DAV', '1, 3, calendar-access');
     res.setHeader('MS-Author-Via', 'DAV');
@@ -434,12 +435,28 @@ export function createDavRouter(db: Database, config: AppConfig): Router {
   const auth = requireDavUser(db);
 
   router.use((req, res, next) => {
+    const p = req.path.toLowerCase();
     if (
-      req.path.startsWith('/principals') ||
-      req.path.startsWith('/calendars') ||
+      p.startsWith('/principals') ||
+      p.startsWith('/calendars') ||
       req.method === 'PROPFIND'
     ) {
       auth(req, res, next);
+      return;
+    }
+    next();
+  });
+
+  const rawPut = express.raw({ type: () => true, limit: '10mb' });
+  const rawXml = express.raw({ type: () => true, limit: '1mb' });
+
+  router.use((req, res, next) => {
+    if (req.method === 'PUT') {
+      rawPut(req, res, next);
+      return;
+    }
+    if (['PROPFIND', 'REPORT', 'PROPPATCH', 'MKCALENDAR'].includes(req.method)) {
+      rawXml(req, res, next);
       return;
     }
     next();
@@ -592,6 +609,10 @@ export function createDavRouter(db: Database, config: AppConfig): Router {
         if (parsedStart !== null) start = parsedStart;
         if (parsedEnd !== null && parsedEnd > start) end = parsedEnd;
       }
+      if (end - start > 400 * 86_400_000) {
+        davError(res, 400, 'valid-filter');
+        return;
+      }
       const ics = buildFreeBusy(
         listActiveEvents(db, calendar.id),
         calendar.timezone,
@@ -633,16 +654,21 @@ export function createDavRouter(db: Database, config: AppConfig): Router {
         if (end !== null) rangeEnd = end;
       }
       if (expand) {
+        if (expand.end - expand.start > 400 * 86_400_000) {
+          davError(res, 400, 'valid-filter');
+          return;
+        }
         rangeStart = expand.start;
         rangeEnd = expand.end;
       }
       const components = findFirst(calendarQuery, 'comp-filter');
       const componentNames: string[] = [];
-      const collect = (value: unknown): void => {
+      const collect = (value: unknown, depth = 0): void => {
+        if (depth > MAX_XML_DEPTH) return;
         if (!value || typeof value !== 'object') return;
         const record = value as Record<string, unknown>;
         if (typeof record['@_name'] === 'string') componentNames.push(record['@_name'].toUpperCase());
-        for (const child of Object.values(record)) collect(child);
+        for (const child of Object.values(record)) collect(child, depth + 1);
       };
       collect(components);
       const wantsTodo = componentNames.includes('VTODO') && !componentNames.includes('VEVENT');
@@ -685,11 +711,16 @@ export function createDavRouter(db: Database, config: AppConfig): Router {
       for (const hrefValue of hrefs) {
         if (typeof hrefValue !== 'string') continue;
         const segments = pathOfHref(hrefValue);
-        const resource = segments.length >= 4 ? segments[3] : '';
-        if (segments.length < 4 || segments[1].toLowerCase() !== user.username.toLowerCase() || segments[2] !== calendar.slug) {
+        if (
+          segments.length !== 4 ||
+          segments[0].toLowerCase() !== 'calendars' ||
+          segments[1].toLowerCase() !== user.username.toLowerCase() ||
+          segments[2] !== calendar.slug
+        ) {
           responses.push(missingResponse(hrefValue));
           continue;
         }
+        const resource = segments[3];
         const event = getEventByResource(db, calendar.id, resource);
         if (!event || event.deleted) {
           responses.push(missingResponse(eventHref(user.username, calendar, resource)));
@@ -948,7 +979,8 @@ export function createDavRouter(db: Database, config: AppConfig): Router {
   });
 
   router.use((req, res, next) => {
-    if (req.path.startsWith('/calendars') || req.path.startsWith('/principals')) {
+    const p = req.path.toLowerCase();
+    if (p.startsWith('/calendars') || p.startsWith('/principals')) {
       res.status(404).send('Not found');
       return;
     }
