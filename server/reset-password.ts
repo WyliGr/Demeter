@@ -7,7 +7,7 @@
 import { loadConfig } from './config.ts';
 import { closeDatabase, openDatabase } from './db.ts';
 import { hashPassword } from './auth.ts';
-import { deleteUserSessions, getUserByUsername, updateUserPassword } from './store.ts';
+import { deleteUserApiTokens, deleteUserSessions, getUserByUsername, updateUserPassword } from './store.ts';
 
 const username = process.argv[2];
 const password = process.argv[3];
@@ -31,7 +31,8 @@ if (!user) {
   process.exit(1);
 }
 
-updateUserPassword(db, user.id, hashPassword(password));
+updateUserPassword(db, user.id, await hashPassword(password));
 deleteUserSessions(db, user.id);
+deleteUserApiTokens(db, user.id);
 closeDatabase(db);
-console.log(`Password updated for "${user.username}". All sessions were signed out.`);
+console.log(`Password updated for "${user.username}". All sessions and API tokens were revoked.`);

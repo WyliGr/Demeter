@@ -65,7 +65,7 @@ test('CalDAV client compatibility', async (t) => {
   const user = createUser(db, {
     username: 'admin',
     displayName: 'Admin',
-    passwordHash: hashPassword('secret123'),
+    passwordHash: await hashPassword('secret123'),
     timezone: 'Europe/Paris',
     isAdmin: true,
   });

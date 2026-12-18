@@ -12,7 +12,7 @@ if (countUsers(db) === 0) {
   const user = createUser(db, {
     username: config.adminUsername,
     displayName: config.adminUsername,
-    passwordHash: hashPassword(config.adminPassword),
+    passwordHash: await hashPassword(config.adminPassword),
     timezone: 'UTC',
     isAdmin: true,
   });

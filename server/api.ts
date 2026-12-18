@@ -2,7 +2,9 @@ import { Router, json, text as expressText } from 'express';
 import type { AppConfig } from './config.ts';
 import type { Database } from './db.ts';
 import {
+  DUMMY_PASSWORD_HASH,
   LoginLimiter,
+  MAX_PASSWORD_LENGTH,
   hashPassword,
   issueApiToken,
   issueSession,
@@ -18,6 +20,7 @@ import {
   deleteApiToken,
   deleteCalendarRecord,
   deleteEventRecord,
+  deleteUserApiTokens,
   deleteUserById,
   deleteUserSessions,
   getCalendarById,
@@ -290,11 +293,15 @@ export function createApiRouter(db: Database, config: AppConfig): Router {
     });
   });
 
-  router.post('/login', (req, res) => {
+  router.post('/login', async (req, res) => {
     const username = text(req.body?.username, 64);
     const password = typeof req.body?.password === 'string' ? req.body.password : '';
     if (!username || !password) {
       res.status(400).json({ error: 'Username and password are required' });
+      return;
+    }
+    if (password.length > MAX_PASSWORD_LENGTH) {
+      res.status(400).json({ error: 'Password is too long' });
       return;
     }
     const key = `${req.ip ?? 'unknown'}|${username.toLowerCase()}`;
@@ -303,7 +310,8 @@ export function createApiRouter(db: Database, config: AppConfig): Router {
       return;
     }
     const user = getUserByUsername(db, username);
-    if (!user || !verifyPassword(password, user.password_hash)) {
+    const valid = await verifyPassword(password, user?.password_hash ?? DUMMY_PASSWORD_HASH);
+    if (!user || !valid) {
       limiter.fail(key);
       res.status(401).json({ error: 'Invalid username or password' });
       return;
@@ -313,7 +321,7 @@ export function createApiRouter(db: Database, config: AppConfig): Router {
     res.json({ token, user: toPublicUser(user) });
   });
 
-  router.post('/signup', (req, res) => {
+  router.post('/signup', async (req, res) => {
     if (!config.allowSignup) {
       res.status(403).json({ error: 'Account registration is disabled' });
       return;
@@ -332,7 +340,7 @@ export function createApiRouter(db: Database, config: AppConfig): Router {
       });
       return;
     }
-    if (password.length < 8 || password.length > 200) {
+    if (password.length < 8 || password.length > MAX_PASSWORD_LENGTH) {
       res.status(400).json({ error: 'Password must be 8-200 characters' });
       return;
     }
@@ -345,7 +353,7 @@ export function createApiRouter(db: Database, config: AppConfig): Router {
     const user = createUser(db, {
       username,
       displayName,
-      passwordHash: hashPassword(password),
+      passwordHash: await hashPassword(password),
       timezone: isValidTimeZone(timezone) ? timezone : 'UTC',
     });
     createCalendar(db, user.id, {
@@ -392,21 +400,22 @@ export function createApiRouter(db: Database, config: AppConfig): Router {
     res.json({ user: toPublicUser(user) });
   });
 
-  router.post('/password', (req, res) => {
+  router.post('/password', async (req, res) => {
     const current = typeof req.body?.currentPassword === 'string' ? req.body.currentPassword : '';
     const next = typeof req.body?.newPassword === 'string' ? req.body.newPassword : '';
     const row = getUserById(db, req.user!.id);
-    if (!row || !verifyPassword(current, row.password_hash)) {
+    if (!row || !(await verifyPassword(current, row.password_hash))) {
       res.status(401).json({ error: 'Current password is incorrect' });
       return;
     }
-    if (next.length < 8 || next.length > 200) {
+    if (next.length < 8 || next.length > MAX_PASSWORD_LENGTH) {
       res.status(400).json({ error: 'New password must be 8-200 characters' });
       return;
     }
-    updateUserPassword(db, req.user!.id, hashPassword(next));
+    updateUserPassword(db, req.user!.id, await hashPassword(next));
     // Keep this session; sign out everywhere else.
     deleteUserSessions(db, req.user!.id, hashToken(req.sessionToken!));
+    deleteUserApiTokens(db, req.user!.id);
     res.json({ ok: true });
   });
 
@@ -554,14 +563,14 @@ export function createApiRouter(db: Database, config: AppConfig): Router {
     res.json({ users: listUsersForAdmin(db).map(adminUserDto) });
   });
 
-  router.post('/users', requireAdmin, (req, res) => {
+  router.post('/users', requireAdmin, async (req, res) => {
     const username = text(req.body?.username, 32);
     const password = typeof req.body?.password === 'string' ? req.body.password : '';
     if (!USERNAME_RE.test(username)) {
       res.status(400).json({ error: 'Username must be 3-32 characters: letters, numbers, dot, dash or underscore' });
       return;
     }
-    if (password.length < 8 || password.length > 200) {
+    if (password.length < 8 || password.length > MAX_PASSWORD_LENGTH) {
       res.status(400).json({ error: 'Password must be 8-200 characters' });
       return;
     }
@@ -573,7 +582,7 @@ export function createApiRouter(db: Database, config: AppConfig): Router {
     const user = createUser(db, {
       username,
       displayName: text(req.body?.displayName, 80) || username,
-      passwordHash: hashPassword(password),
+      passwordHash: await hashPassword(password),
       timezone: isValidTimeZone(timezone) ? timezone : 'UTC',
       isAdmin: Boolean(req.body?.isAdmin),
     });
@@ -631,19 +640,20 @@ export function createApiRouter(db: Database, config: AppConfig): Router {
     res.json({ user: adminUserDto(row) });
   });
 
-  router.post('/users/:id/password', requireAdmin, (req, res) => {
+  router.post('/users/:id/password', requireAdmin, async (req, res) => {
     const target = getUserById(db, Number(req.params.id));
     if (!target) {
       res.status(404).json({ error: 'User not found' });
       return;
     }
     const password = typeof req.body?.password === 'string' ? req.body.password : '';
-    if (password.length < 8 || password.length > 200) {
+    if (password.length < 8 || password.length > MAX_PASSWORD_LENGTH) {
       res.status(400).json({ error: 'Password must be 8-200 characters' });
       return;
     }
-    updateUserPassword(db, target.id, hashPassword(password));
+    updateUserPassword(db, target.id, await hashPassword(password));
     deleteUserSessions(db, target.id);
+    deleteUserApiTokens(db, target.id);
     res.json({ ok: true });
   });
 

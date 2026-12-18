@@ -1,4 +1,5 @@
-import { randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
+import { randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
+import { promisify } from 'node:util';
 import type { NextFunction, Request, Response } from 'express';
 import type { Database } from './db.ts';
 import {
@@ -38,19 +39,29 @@ export function toPublicUser(user: UserRow): PublicUser {
   };
 }
 
-export function hashPassword(password: string): string {
+export const MAX_PASSWORD_LENGTH = 200;
+
+// Precomputed scrypt hash (16-byte salt, 64-byte hash) used to equalize
+// timing between known and unknown usernames during login.
+export const DUMMY_PASSWORD_HASH =
+  'scrypt$7ee4f47d249ec0eebb4c1789631a3831$3bfe8137398ff1a49bd453f1ca5e15d72bcf4252717d954f3d71285fa99b2a1ef4b20470b6836729c485c9bbe5aa30aa25b71934bcebe4e3985044c6887ed87c';
+
+const scryptAsync = promisify(scrypt);
+
+export async function hashPassword(password: string): Promise<string> {
   const salt = randomBytes(16);
-  const hash = scryptSync(password, salt, 64);
+  const hash = (await scryptAsync(password, salt, 64)) as Buffer;
   return `scrypt$${salt.toString('hex')}$${hash.toString('hex')}`;
 }
 
-export function verifyPassword(password: string, stored: string): boolean {
+export async function verifyPassword(password: string, stored: string): Promise<boolean> {
+  if (password.length > MAX_PASSWORD_LENGTH) return false;
   const parts = stored.split('$');
   if (parts.length !== 3 || parts[0] !== 'scrypt') return false;
   try {
     const salt = Buffer.from(parts[1], 'hex');
     const expected = Buffer.from(parts[2], 'hex');
-    const actual = scryptSync(password, salt, expected.length);
+    const actual = (await scryptAsync(password, salt, expected.length)) as Buffer;
     return actual.length === expected.length && timingSafeEqual(actual, expected);
   } catch {
     return false;
@@ -172,52 +183,62 @@ function getDavLimiter(): LoginLimiter {
 export function requireDavUser(
   db: Database,
 ): (req: Request, res: Response, next: NextFunction) => void {
-  return (req, res, next) => {
-    const header = req.headers.authorization || '';
-    const basic = /^Basic\s+(.+)$/i.exec(header);
-    if (!basic) {
-      const token = bearerToken(req);
-      if (token) {
-        const user = sessionUser(db, token);
-        if (user) {
-          req.user = toPublicUser(user);
-          next();
-          return;
-        }
-      }
-      unauthorized(res);
-      return;
-    }
-    let decoded = '';
+  return async (req, res, next) => {
     try {
-      decoded = Buffer.from(basic[1], 'base64').toString('utf8');
-    } catch {
-      unauthorized(res);
-      return;
+      const header = req.headers.authorization || '';
+      const basic = /^Basic\s+(.+)$/i.exec(header);
+      if (!basic) {
+        const token = bearerToken(req);
+        if (token) {
+          const user = sessionUser(db, token);
+          if (user) {
+            req.user = toPublicUser(user);
+            next();
+            return;
+          }
+        }
+        unauthorized(res);
+        return;
+      }
+      let decoded = '';
+      try {
+        decoded = Buffer.from(basic[1], 'base64').toString('utf8');
+      } catch {
+        unauthorized(res);
+        return;
+      }
+      const separator = decoded.indexOf(':');
+      if (separator < 0) {
+        unauthorized(res);
+        return;
+      }
+      const username = decoded.slice(0, separator);
+      const password = decoded.slice(separator + 1);
+      const key = `dav|${req.ip ?? 'unknown'}|${username.toLowerCase()}`;
+      const limiter = getDavLimiter();
+      if (!limiter.check(key, 30)) {
+        res.setHeader('WWW-Authenticate', 'Basic realm="Demeter CalDAV", charset="UTF-8"');
+        res.status(429).send('Too many authentication attempts');
+        return;
+      }
+      if (password.length > MAX_PASSWORD_LENGTH) {
+        limiter.fail(key);
+        unauthorized(res);
+        return;
+      }
+      const user = getUserByUsername(db, username);
+      const valid = await verifyPassword(password, user?.password_hash ?? DUMMY_PASSWORD_HASH);
+      if (!user || !valid) {
+        limiter.fail(key);
+        unauthorized(res);
+        return;
+      }
+      limiter.reset(key);
+      req.user = toPublicUser(user);
+      next();
+    } catch (error) {
+      next(error);
     }
-    const separator = decoded.indexOf(':');
-    if (separator < 0) {
-      unauthorized(res);
-      return;
-    }
-    const username = decoded.slice(0, separator);
-    const password = decoded.slice(separator + 1);
-    const key = `dav|${req.ip ?? 'unknown'}|${username.toLowerCase()}`;
-    const limiter = getDavLimiter();
-    if (!limiter.check(key, 30)) {
-      res.setHeader('WWW-Authenticate', 'Basic realm="Demeter CalDAV", charset="UTF-8"');
-      res.status(429).send('Too many authentication attempts');
-      return;
-    }
-    const user = getUserByUsername(db, username);
-    if (!user || !verifyPassword(password, user.password_hash)) {
-      limiter.fail(key);
-      unauthorized(res);
-      return;
-    }
-    limiter.reset(key);
-    req.user = toPublicUser(user);
-    next();
   };
 }
 
