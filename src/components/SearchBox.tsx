@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Search } from 'lucide-react';
 import { api } from '../api.ts';
 import type { Account, SearchResult, UiEvent } from '../types.ts';
-import { formatShortDate, formatTime } from '../dates.ts';
+import { eventStart, formatShortDate, formatTime } from '../dates.ts';
 
 interface SearchBoxProps {
   accounts: Account[];
@@ -24,33 +24,39 @@ export function SearchBox({ accounts, onSelect }: SearchBoxProps) {
   useEffect(() => {
     if (query.trim().length < 2) {
       setResults([]);
+      setBusy(false);
       return;
     }
+    const controller = new AbortController();
     const timer = window.setTimeout(async () => {
       setBusy(true);
       try {
         const settled = await Promise.allSettled(
           accounts.map(async (account) => {
-            const response = await api.search(account.token, query.trim());
+            const response = await api.search(account.token, query.trim(), controller.signal);
             return response.results.map((result) => ({ result, account }));
           }),
         );
+        if (controller.signal.aborted) return;
         const found: FoundItem[] = [];
         for (const entry of settled) {
           if (entry.status === 'fulfilled') found.push(...entry.value);
         }
         found.sort(
-          (a, b) => Number(a.result.start) - Number(b.result.start),
+          (a, b) => eventStart(a.result.start).getTime() - eventStart(b.result.start).getTime(),
         );
         setResults(found.slice(0, 40));
         setOpen(true);
       } catch {
-        setResults([]);
+        if (!controller.signal.aborted) setResults([]);
       } finally {
-        setBusy(false);
+        if (!controller.signal.aborted) setBusy(false);
       }
     }, 220);
-    return () => clearTimeout(timer);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
   }, [query, accounts]);
 
   useEffect(() => {
@@ -99,11 +105,7 @@ export function SearchBox({ accounts, onSelect }: SearchBoxProps) {
         <div className="search-results">
           {results.map((item) => {
             const result = item.result;
-            const startDate = new Date(
-              typeof result.start === 'string'
-                ? `${result.start}T00:00:00`
-                : result.start,
-            );
+            const startDate = eventStart(result.start);
             return (
               <button
                 type="button"

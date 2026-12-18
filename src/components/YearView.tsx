@@ -3,8 +3,11 @@ import type { UiEvent } from '../types.ts';
 import {
   addDays,
   dateKey,
+  eventEnd,
+  eventStart,
   isSameDay,
   isToday,
+  startOfDay,
   startOfMonth,
   startOfWeek,
   WEEKDAYS,
@@ -24,24 +27,25 @@ export function YearView({ cursor, events, onShowDay, onShowMonth }: YearViewPro
 
   const dayColors = useMemo(() => {
     const map = new Map<string, string[]>();
+    const viewStart = startOfWeek(new Date(year, 0, 1));
+    const viewEnd = addDays(startOfWeek(new Date(year, 11, 1)), 42);
     for (const event of events) {
-      const start = typeof event.start === 'number' ? new Date(event.start) : null;
-      const end = typeof event.end === 'number' ? new Date(event.end) : null;
-      if (!start || !end) continue;
-      let day = new Date(start.getFullYear(), start.getMonth(), start.getDate());
-      const last = new Date(end.getFullYear(), end.getMonth(), end.getDate());
-      let guard = 0;
-      while (day <= last && guard < 370) {
+      const start = eventStart(event.start);
+      const end = eventEnd(event.end);
+      if (end <= viewStart || start >= viewEnd || end <= start) continue;
+      const first = startOfDay(start);
+      let day = first < viewStart ? viewStart : first;
+      const last = end < viewEnd ? end : viewEnd;
+      while (day < last) {
         const key = dateKey(day);
         const colors = map.get(key) ?? [];
         if (!colors.includes(event.calendar.color)) colors.push(event.calendar.color);
         map.set(key, colors);
         day = addDays(day, 1);
-        guard += 1;
       }
     }
     return map;
-  }, [events]);
+  }, [events, year]);
 
   const months = Array.from({ length: 12 }, (_, month) => new Date(year, month, 1));
 
