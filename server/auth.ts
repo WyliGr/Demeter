@@ -173,13 +173,6 @@ function unauthorized(res: Response): void {
   res.status(401).send('Authentication required');
 }
 
-let davLimiter: LoginLimiter | null = null;
-
-function getDavLimiter(): LoginLimiter {
-  if (!davLimiter) davLimiter = new LoginLimiter();
-  return davLimiter;
-}
-
 export function requireDavUser(
   db: Database,
 ): (req: Request, res: Response, next: NextFunction) => void {
@@ -214,26 +207,25 @@ export function requireDavUser(
       }
       const username = decoded.slice(0, separator);
       const password = decoded.slice(separator + 1);
-      const key = `dav|${req.ip ?? 'unknown'}|${username.toLowerCase()}`;
-      const limiter = getDavLimiter();
-      if (!limiter.check(key, 30)) {
+      const ip = req.ip ?? 'unknown';
+      if (!authLimiter.checkAttempt('dav', ip, username, { ipLimit: 60, subjectLimit: 30 })) {
         res.setHeader('WWW-Authenticate', 'Basic realm="Demeter CalDAV", charset="UTF-8"');
         res.status(429).send('Too many authentication attempts');
         return;
       }
       if (password.length > MAX_PASSWORD_LENGTH) {
-        limiter.fail(key);
+        authLimiter.failAttempt('dav', ip, username);
         unauthorized(res);
         return;
       }
       const user = getUserByUsername(db, username);
       const valid = await verifyPassword(password, user?.password_hash ?? DUMMY_PASSWORD_HASH);
       if (!user || !valid) {
-        limiter.fail(key);
+        authLimiter.failAttempt('dav', ip, username);
         unauthorized(res);
         return;
       }
-      limiter.reset(key);
+      authLimiter.resetSubject('dav', username);
       req.user = toPublicUser(user);
       next();
     } catch (error) {
@@ -253,25 +245,45 @@ export function userById(db: Database, id: number): PublicUser | undefined {
 
 export class LoginLimiter {
   private attempts = new Map<string, { count: number; resetAt: number }>();
+  private maxEntries: number;
 
-  check(key: string, limit = 20, windowMs = 15 * 60_000): boolean {
-    const now = Date.now();
+  constructor(maxEntries = 10_000) {
+    this.maxEntries = maxEntries;
+  }
+
+  get size(): number {
+    return this.attempts.size;
+  }
+
+  clear(): void {
+    this.attempts.clear();
+  }
+
+  check(key: string, limit = 20): boolean {
     const entry = this.attempts.get(key);
-    if (!entry || entry.resetAt <= now) {
-      this.attempts.set(key, { count: 0, resetAt: now + windowMs });
+    if (!entry) return true;
+    if (entry.resetAt <= Date.now()) {
+      this.attempts.delete(key);
       return true;
     }
     return entry.count < limit;
   }
 
-  fail(key: string): void {
-    const entry = this.attempts.get(key);
+  fail(key: string, windowMs = 15 * 60_000): void {
     const now = Date.now();
-    if (!entry || entry.resetAt <= now) {
-      this.attempts.set(key, { count: 1, resetAt: now + 15 * 60_000 });
-    } else {
+    const entry = this.attempts.get(key);
+    if (entry && entry.resetAt > now) {
       entry.count += 1;
+      return;
     }
+    if (!this.attempts.has(key)) {
+      if (this.attempts.size >= this.maxEntries) this.prune();
+      if (this.attempts.size >= this.maxEntries) {
+        const oldest = this.attempts.keys().next().value;
+        if (oldest !== undefined) this.attempts.delete(oldest);
+      }
+    }
+    this.attempts.set(key, { count: 1, resetAt: now + windowMs });
   }
 
   reset(key: string): void {
@@ -284,4 +296,29 @@ export class LoginLimiter {
       if (value.resetAt <= now) this.attempts.delete(key);
     }
   }
+
+  checkAttempt(
+    scope: string,
+    ip: string,
+    subject: string,
+    opts?: { ipLimit?: number; subjectLimit?: number },
+  ): boolean {
+    const ipLimit = opts?.ipLimit ?? 30;
+    const subjectLimit = opts?.subjectLimit ?? 20;
+    return (
+      this.check(`${scope}:ip:${ip}`, ipLimit) &&
+      this.check(`${scope}:user:${subject.toLowerCase()}`, subjectLimit)
+    );
+  }
+
+  failAttempt(scope: string, ip: string, subject: string, windowMs = 15 * 60_000): void {
+    this.fail(`${scope}:ip:${ip}`, windowMs);
+    this.fail(`${scope}:user:${subject.toLowerCase()}`, windowMs);
+  }
+
+  resetSubject(scope: string, subject: string): void {
+    this.attempts.delete(`${scope}:user:${subject.toLowerCase()}`);
+  }
 }
+
+export const authLimiter = new LoginLimiter();

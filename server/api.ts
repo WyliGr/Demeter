@@ -3,8 +3,8 @@ import type { AppConfig } from './config.ts';
 import type { Database } from './db.ts';
 import {
   DUMMY_PASSWORD_HASH,
-  LoginLimiter,
   MAX_PASSWORD_LENGTH,
+  authLimiter,
   hashPassword,
   issueApiToken,
   issueSession,
@@ -64,7 +64,6 @@ import { refreshSubscription } from './subscriptions.ts';
 import { importIcsIntoCalendar } from './imports.ts';
 import { randomUUID } from 'node:crypto';
 
-const limiter = new LoginLimiter();
 const USERNAME_RE = /^[A-Za-z0-9._-]{3,32}$/;
 const REPEATS = new Set(['none', 'daily', 'weekly', 'monthly', 'yearly', 'custom', 'keep']);
 
@@ -300,23 +299,24 @@ export function createApiRouter(db: Database, config: AppConfig): Router {
       res.status(400).json({ error: 'Username and password are required' });
       return;
     }
-    if (password.length > MAX_PASSWORD_LENGTH) {
-      res.status(400).json({ error: 'Password is too long' });
+    const ip = req.ip ?? 'unknown';
+    if (!authLimiter.checkAttempt('login', ip, username, { ipLimit: 30, subjectLimit: 20 })) {
+      res.status(429).json({ error: 'Too many login attempts. Try again later.' });
       return;
     }
-    const key = `${req.ip ?? 'unknown'}|${username.toLowerCase()}`;
-    if (!limiter.check(key)) {
-      res.status(429).json({ error: 'Too many login attempts. Try again later.' });
+    if (password.length > MAX_PASSWORD_LENGTH) {
+      authLimiter.failAttempt('login', ip, username);
+      res.status(400).json({ error: 'Password is too long' });
       return;
     }
     const user = getUserByUsername(db, username);
     const valid = await verifyPassword(password, user?.password_hash ?? DUMMY_PASSWORD_HASH);
     if (!user || !valid) {
-      limiter.fail(key);
+      authLimiter.failAttempt('login', ip, username);
       res.status(401).json({ error: 'Invalid username or password' });
       return;
     }
-    limiter.reset(key);
+    authLimiter.resetSubject('login', username);
     const token = issueSession(db, user.id, config.sessionDays);
     res.json({ token, user: toPublicUser(user) });
   });
@@ -327,11 +327,11 @@ export function createApiRouter(db: Database, config: AppConfig): Router {
       return;
     }
     const signupKey = `signup|${req.ip ?? 'unknown'}`;
-    if (!limiter.check(signupKey, 10, 60 * 60_000)) {
+    if (!authLimiter.check(signupKey, 10)) {
       res.status(429).json({ error: 'Too many accounts created from this address. Try again later.' });
       return;
     }
-    limiter.fail(signupKey);
+    authLimiter.fail(signupKey, 60 * 60_000);
     const username = text(req.body?.username, 32);
     const password = typeof req.body?.password === 'string' ? req.body.password : '';
     if (!USERNAME_RE.test(username)) {
@@ -401,10 +401,17 @@ export function createApiRouter(db: Database, config: AppConfig): Router {
   });
 
   router.post('/password', async (req, res) => {
+    const ip = req.ip ?? 'unknown';
+    const subject = String(req.user!.id);
+    if (!authLimiter.checkAttempt('password', ip, subject, { ipLimit: 20, subjectLimit: 10 })) {
+      res.status(429).json({ error: 'Too many password change attempts. Try again later.' });
+      return;
+    }
     const current = typeof req.body?.currentPassword === 'string' ? req.body.currentPassword : '';
     const next = typeof req.body?.newPassword === 'string' ? req.body.newPassword : '';
     const row = getUserById(db, req.user!.id);
     if (!row || !(await verifyPassword(current, row.password_hash))) {
+      authLimiter.failAttempt('password', ip, subject);
       res.status(401).json({ error: 'Current password is incorrect' });
       return;
     }
@@ -413,6 +420,7 @@ export function createApiRouter(db: Database, config: AppConfig): Router {
       return;
     }
     updateUserPassword(db, req.user!.id, await hashPassword(next));
+    authLimiter.resetSubject('password', subject);
     // Keep this session; sign out everywhere else.
     deleteUserSessions(db, req.user!.id, hashToken(req.sessionToken!));
     deleteUserApiTokens(db, req.user!.id);
