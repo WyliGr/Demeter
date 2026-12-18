@@ -37,7 +37,7 @@ function configFor(dataDir: string): AppConfig {
   };
 }
 
-test('listEventsInRange returns overlapping non-recurring and recurring, excludes out-of-range', (t) => {
+test('listEventsInRange returns overlapping non-recurring and recurring, excludes out-of-range', async (t) => {
   const dataDir = mkdtempSync(path.join(tmpdir(), 'demeter-perf-'));
   const db = openDatabase(dataDir);
   t.after(() => {
@@ -48,7 +48,7 @@ test('listEventsInRange returns overlapping non-recurring and recurring, exclude
   const user = createUser(db, {
     username: 'alice',
     displayName: 'Alice',
-    passwordHash: hashPassword('secret123'),
+    passwordHash: await hashPassword('secret123'),
     timezone: 'UTC',
   });
   const cal = createCalendar(db, user.id, { name: 'Personal', timezone: 'UTC' });
@@ -118,7 +118,7 @@ test('listEventsInRange returns overlapping non-recurring and recurring, exclude
   assert.deepEqual(uids, ['overlap@demeter', 'recurring@demeter']);
 });
 
-test('non-numeric SEQUENCE parses to 0 and saves without DB error', (t) => {
+test('non-numeric SEQUENCE parses to 0 and saves without DB error', async (t) => {
   const dataDir = mkdtempSync(path.join(tmpdir(), 'demeter-perf-'));
   const db = openDatabase(dataDir);
   t.after(() => {
@@ -129,7 +129,7 @@ test('non-numeric SEQUENCE parses to 0 and saves without DB error', (t) => {
   const user = createUser(db, {
     username: 'bob',
     displayName: 'Bob',
-    passwordHash: hashPassword('secret123'),
+    passwordHash: await hashPassword('secret123'),
     timezone: 'UTC',
   });
   const cal = createCalendar(db, user.id, { name: 'Personal', timezone: 'UTC' });
@@ -223,7 +223,7 @@ test('recurrence override with floating RECURRENCE-ID resolves in master TZID', 
   assert.equal(jan16Occurrences.length, 1, 'Expected exactly one occurrence on Jan 16');
 });
 
-test('touchApiToken throttles writes within 60s', (t) => {
+test('touchApiToken throttles writes within 60s', async (t) => {
   const dataDir = mkdtempSync(path.join(tmpdir(), 'demeter-perf-'));
   const db = openDatabase(dataDir);
   t.after(() => {
@@ -234,7 +234,7 @@ test('touchApiToken throttles writes within 60s', (t) => {
   const user = createUser(db, {
     username: 'carol',
     displayName: 'Carol',
-    passwordHash: hashPassword('secret123'),
+    passwordHash: await hashPassword('secret123'),
     timezone: 'UTC',
   });
 
@@ -276,7 +276,7 @@ test('GET /api/events deduplicates calendarIds', async (t) => {
   const user = createUser(db, {
     username: 'dave',
     displayName: 'Dave',
-    passwordHash: hashPassword('secret123'),
+    passwordHash: await hashPassword('secret123'),
     timezone: 'UTC',
   });
   const cal1 = createCalendar(db, user.id, { name: 'Cal1', timezone: 'UTC' });
