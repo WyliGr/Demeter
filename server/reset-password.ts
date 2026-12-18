@@ -6,7 +6,7 @@
  */
 import { loadConfig } from './config.ts';
 import { closeDatabase, openDatabase } from './db.ts';
-import { hashPassword } from './auth.ts';
+import { hashPassword, MAX_PASSWORD_LENGTH } from './auth.ts';
 import { deleteUserApiTokens, deleteUserSessions, getUserByUsername, updateUserPassword } from './store.ts';
 
 const username = process.argv[2];
@@ -19,6 +19,11 @@ if (!username || !password) {
 
 if (password.length < 8) {
   console.error('Password must be at least 8 characters.');
+  process.exit(1);
+}
+
+if (password.length > MAX_PASSWORD_LENGTH) {
+  console.error(`Password must be at most ${MAX_PASSWORD_LENGTH} characters.`);
   process.exit(1);
 }
 

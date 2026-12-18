@@ -49,6 +49,9 @@ export const DUMMY_PASSWORD_HASH =
 const scryptAsync = promisify(scrypt);
 
 export async function hashPassword(password: string): Promise<string> {
+  if (password.length > MAX_PASSWORD_LENGTH) {
+    throw new Error(`Password must be at most ${MAX_PASSWORD_LENGTH} characters`);
+  }
   const salt = randomBytes(16);
   const hash = (await scryptAsync(password, salt, 64)) as Buffer;
   return `scrypt$${salt.toString('hex')}$${hash.toString('hex')}`;

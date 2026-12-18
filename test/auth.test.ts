@@ -120,6 +120,17 @@ test('auth hardening', async (t) => {
     assert.equal(await verifyPassword(oversized, hash), false);
   });
 
+  await t.test('hashPassword rejects passwords over MAX_PASSWORD_LENGTH', async () => {
+    const oversized = 'x'.repeat(MAX_PASSWORD_LENGTH + 1);
+    await assert.rejects(
+      () => hashPassword(oversized),
+      new Error(`Password must be at most ${MAX_PASSWORD_LENGTH} characters`),
+    );
+    const atLimit = 'x'.repeat(MAX_PASSWORD_LENGTH);
+    const hash = await hashPassword(atLimit);
+    assert.equal(await verifyPassword(atLimit, hash), true);
+  });
+
   await t.test('POST /api/login rejects oversized password with 400', async () => {
     const oversized = 'x'.repeat(MAX_PASSWORD_LENGTH + 1);
     const result = await api('/api/login', {
