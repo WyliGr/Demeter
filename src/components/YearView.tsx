@@ -3,11 +3,9 @@ import type { UiEvent } from '../types.ts';
 import {
   addDays,
   dateKey,
-  eventEnd,
-  eventStart,
+  eventDaySpan,
   isSameDay,
   isToday,
-  startOfDay,
   startOfMonth,
   startOfWeek,
   WEEKDAYS,
@@ -30,13 +28,11 @@ export function YearView({ cursor, events, onShowDay, onShowMonth }: YearViewPro
     const viewStart = startOfWeek(new Date(year, 0, 1));
     const viewEnd = addDays(startOfWeek(new Date(year, 11, 1)), 42);
     for (const event of events) {
-      const start = eventStart(event.start);
-      const end = eventEnd(event.end);
-      if (end <= viewStart || start >= viewEnd || end <= start) continue;
-      const first = startOfDay(start);
-      let day = first < viewStart ? viewStart : first;
-      const last = end < viewEnd ? end : viewEnd;
-      while (day < last) {
+      const span = eventDaySpan(event, viewStart, viewEnd);
+      if (!span) continue;
+      let day = addDays(viewStart, span.firstIdx);
+      const lastDay = addDays(viewStart, span.lastIdx);
+      while (day <= lastDay && day < viewEnd) {
         const key = dateKey(day);
         const colors = map.get(key) ?? [];
         if (!colors.includes(event.calendar.color)) colors.push(event.calendar.color);

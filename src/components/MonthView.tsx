@@ -5,7 +5,7 @@ import type { UiEvent } from '../types.ts';
 import {
   addDays,
   dateKey,
-  dayDiff,
+  eventDaySpan,
   eventEnd,
   eventStart,
   formatTime,
@@ -48,12 +48,10 @@ export function MonthView({
       const gridStart = startOfDay(days[0]);
       const gridEnd = addDays(startOfDay(days[days.length - 1]), 1);
       for (const event of events) {
-        const start = eventStart(event.start);
-        const end = eventEnd(event.end);
-        if (end <= gridStart || start >= gridEnd || end <= start) continue;
-        const firstIdx = Math.max(0, dayDiff(gridStart, startOfDay(start)));
-        const lastEndDay = startOfDay(new Date(end.getTime() - 1));
-        const lastIdx = Math.min(days.length - 1, dayDiff(gridStart, lastEndDay));
+        const span = eventDaySpan(event, gridStart, gridEnd);
+        if (!span) continue;
+        const firstIdx = span.firstIdx;
+        const lastIdx = Math.min(days.length - 1, span.lastIdx);
         for (let i = firstIdx; i <= lastIdx; i += 1) {
           map.get(dateKey(days[i]))?.push(event);
         }

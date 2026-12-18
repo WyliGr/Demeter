@@ -4,6 +4,7 @@ import {
   addDaysToKey,
   dateKey,
   dayDiff,
+  eventDaySpan,
   eventEnd,
   eventOccursOn,
   eventSegmentForDay,
@@ -472,4 +473,104 @@ test('eventOccursOn: timed event spanning midnight on both sides', () => {
   assert.equal(eventOccursOn(event, new Date(2026, 4, 15)), true);
   assert.equal(eventOccursOn(event, new Date(2026, 4, 16)), true);
   assert.equal(eventOccursOn(event, new Date(2026, 4, 17)), false);
+});
+
+test('eventDaySpan: zero-duration event at 10:00 lands on start day only', () => {
+  const gridStart = new Date(2026, 3, 27);
+  const gridEnd = new Date(2026, 5, 1);
+  const event = makeEvent({
+    start: new Date(2026, 4, 15, 10, 0).getTime(),
+    end: new Date(2026, 4, 15, 10, 0).getTime(),
+  });
+  const span = eventDaySpan(event, gridStart, gridEnd);
+  assert.ok(span);
+  assert.equal(span.firstIdx, span.lastIdx);
+  assert.equal(span.firstIdx, dayDiff(gridStart, new Date(2026, 4, 15)));
+});
+
+test('eventDaySpan: zero-duration event at midnight lands on start day only', () => {
+  const gridStart = new Date(2026, 3, 27);
+  const gridEnd = new Date(2026, 5, 1);
+  const event = makeEvent({
+    start: new Date(2026, 4, 15, 0, 0).getTime(),
+    end: new Date(2026, 4, 15, 0, 0).getTime(),
+  });
+  const span = eventDaySpan(event, gridStart, gridEnd);
+  assert.ok(span);
+  assert.equal(span.firstIdx, span.lastIdx);
+  assert.equal(span.firstIdx, dayDiff(gridStart, new Date(2026, 4, 15)));
+});
+
+test('eventDaySpan: zero-duration all-day event (DTSTART only) lands on start day', () => {
+  const gridStart = new Date(2026, 3, 27);
+  const gridEnd = new Date(2026, 5, 1);
+  const event = makeEvent({ start: '2026-05-15', end: '2026-05-15', allDay: true });
+  const span = eventDaySpan(event, gridStart, gridEnd);
+  assert.ok(span);
+  assert.equal(span.firstIdx, span.lastIdx);
+  assert.equal(span.firstIdx, dayDiff(gridStart, new Date(2026, 4, 15)));
+});
+
+test('eventDaySpan: multi-day timed event spans correct inclusive range', () => {
+  const gridStart = new Date(2026, 3, 27);
+  const gridEnd = new Date(2026, 5, 1);
+  const event = makeEvent({
+    start: new Date(2026, 4, 15, 22, 0).getTime(),
+    end: new Date(2026, 4, 17, 2, 0).getTime(),
+  });
+  const span = eventDaySpan(event, gridStart, gridEnd);
+  assert.ok(span);
+  assert.equal(span.firstIdx, dayDiff(gridStart, new Date(2026, 4, 15)));
+  assert.equal(span.lastIdx, dayDiff(gridStart, new Date(2026, 4, 17)));
+});
+
+test('eventDaySpan: event ending at midnight excludes the end day', () => {
+  const gridStart = new Date(2026, 3, 27);
+  const gridEnd = new Date(2026, 5, 1);
+  const event = makeEvent({
+    start: new Date(2026, 4, 15, 22, 0).getTime(),
+    end: new Date(2026, 4, 16, 0, 0).getTime(),
+  });
+  const span = eventDaySpan(event, gridStart, gridEnd);
+  assert.ok(span);
+  assert.equal(span.firstIdx, dayDiff(gridStart, new Date(2026, 4, 15)));
+  assert.equal(span.lastIdx, dayDiff(gridStart, new Date(2026, 4, 15)));
+});
+
+test('eventDaySpan: event outside grid returns null', () => {
+  const gridStart = new Date(2026, 3, 27);
+  const gridEnd = new Date(2026, 5, 1);
+  const before = makeEvent({
+    start: new Date(2026, 3, 20, 10, 0).getTime(),
+    end: new Date(2026, 3, 20, 12, 0).getTime(),
+  });
+  const after = makeEvent({
+    start: new Date(2026, 5, 15, 10, 0).getTime(),
+    end: new Date(2026, 5, 15, 12, 0).getTime(),
+  });
+  assert.equal(eventDaySpan(before, gridStart, gridEnd), null);
+  assert.equal(eventDaySpan(after, gridStart, gridEnd), null);
+});
+
+test('eventDaySpan: negative-duration event returns null', () => {
+  const gridStart = new Date(2026, 3, 27);
+  const gridEnd = new Date(2026, 5, 1);
+  const event = makeEvent({
+    start: new Date(2026, 4, 15, 12, 0).getTime(),
+    end: new Date(2026, 4, 15, 10, 0).getTime(),
+  });
+  assert.equal(eventDaySpan(event, gridStart, gridEnd), null);
+});
+
+test('eventDaySpan: single-day timed event covers exactly one day', () => {
+  const gridStart = new Date(2026, 3, 27);
+  const gridEnd = new Date(2026, 5, 1);
+  const event = makeEvent({
+    start: new Date(2026, 4, 15, 10, 0).getTime(),
+    end: new Date(2026, 4, 15, 12, 0).getTime(),
+  });
+  const span = eventDaySpan(event, gridStart, gridEnd);
+  assert.ok(span);
+  assert.equal(span.firstIdx, span.lastIdx);
+  assert.equal(span.firstIdx, dayDiff(gridStart, new Date(2026, 4, 15)));
 });
