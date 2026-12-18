@@ -201,6 +201,10 @@ export async function refreshSubscription(
   return task;
 }
 
+export function waitForInFlightRefreshes(): Promise<void> {
+  return Promise.allSettled([...inFlight.values()]).then(() => undefined);
+}
+
 export function startSubscriptionScheduler(
   db: Database,
   config: AppConfig,

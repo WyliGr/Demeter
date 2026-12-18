@@ -3,6 +3,8 @@ import path from 'node:path';
 
 export const APP_VERSION = '1.1.0';
 
+export const USERNAME_RE = /^[A-Za-z0-9._-]{3,32}$/;
+
 export interface AppConfig {
   dataDir: string;
   appVersion: string;
@@ -35,8 +37,13 @@ function envInt(name: string, fallback: number): number {
 export function loadConfig(): AppConfig {
   const dataDir = path.resolve(process.env.DEMETER_DATA_DIR || './data');
   const adminUsername = (process.env.DEMETER_ADMIN_USERNAME || 'admin').trim();
+  if (!USERNAME_RE.test(adminUsername)) {
+    throw new Error(
+      'DEMETER_ADMIN_USERNAME must be 3-32 characters: letters, numbers, dot, dash or underscore',
+    );
+  }
   const envPassword = process.env.DEMETER_ADMIN_PASSWORD || '';
-  const adminPassword = envPassword || crypto.randomBytes(9).toString('base64url');
+  const adminPassword = envPassword || crypto.randomBytes(16).toString('base64url');
   const port = envInt('DEMETER_PORT', envInt('PORT', 5232));
 
   return {

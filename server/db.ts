@@ -173,7 +173,7 @@ function migrate(db: Database): void {
 }
 
 export function openDatabase(dataDir: string): Database {
-  fs.mkdirSync(dataDir, { recursive: true });
+  fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   const db = new DatabaseSync(path.join(dataDir, 'demeter.db'));
   db.exec(SCHEMA);
   migrate(db);
@@ -181,6 +181,11 @@ export function openDatabase(dataDir: string): Database {
 }
 
 export function closeDatabase(db: Database): void {
+  try {
+    db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+  } catch {
+    // read-only or already closed: checkpoint not possible
+  }
   try {
     db.close();
   } catch {

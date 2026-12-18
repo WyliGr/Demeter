@@ -1,5 +1,6 @@
 import { Router, json, text as expressText } from 'express';
 import type { AppConfig } from './config.ts';
+import { USERNAME_RE } from './config.ts';
 import type { Database } from './db.ts';
 import {
   LoginLimiter,
@@ -62,7 +63,6 @@ import { importIcsIntoCalendar } from './imports.ts';
 import { randomUUID } from 'node:crypto';
 
 const limiter = new LoginLimiter();
-const USERNAME_RE = /^[A-Za-z0-9._-]{3,32}$/;
 const REPEATS = new Set(['none', 'daily', 'weekly', 'monthly', 'yearly', 'custom', 'keep']);
 
 interface CalendarDto {
@@ -278,7 +278,12 @@ export function createApiRouter(db: Database, config: AppConfig): Router {
   router.use(json({ limit: '1mb' }));
 
   router.get('/health', (_req, res) => {
-    res.json({ ok: true, app: config.appName });
+    try {
+      db.prepare('SELECT 1').get();
+      res.json({ ok: true, app: config.appName });
+    } catch {
+      res.status(503).json({ ok: false, error: 'Database unavailable' });
+    }
   });
 
   router.get('/config', (_req, res) => {
