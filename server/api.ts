@@ -41,6 +41,7 @@ import {
   updateUserPassword,
   updateUserProfile,
   normalizeColor,
+  withTransaction,
   type ApiTokenRow,
   type ApiTokenScope,
   type CalendarRow,
@@ -1011,33 +1012,36 @@ export function createApiRouter(db: Database, config: AppConfig): Router {
     const meta = extractMeta(raw, timing.tzid);
     meta.startUtc = timing.startUtc;
     meta.endUtc = timing.endUtc;
-    updateEventRecord(db, event.id, raw, meta);
 
-    const newest = getEventByIdForUser(db, event.id, req.user!.id)!.event;
     const targetCalendarId =
       typeof req.body?.calendarId === 'string' && req.body.calendarId !== calendar.id
         ? req.body.calendarId
         : null;
-    if (!targetCalendarId) {
-      res.json({ event: { id: event.id, calendarId: calendar.id } });
+    if (targetCalendarId) {
+      const target = getCalendarById(db, targetCalendarId);
+      if (!target || target.user_id !== req.user!.id) {
+        res.status(404).json({ error: 'Target calendar not found' });
+        return;
+      }
+      if (target.type !== 'local') {
+        res.status(403).json({ error: 'Cannot move into a read-only calendar' });
+        return;
+      }
+      const conflict = getEventByResource(db, target.id, event.resource);
+      if (conflict && !conflict.deleted) {
+        res.status(409).json({ error: 'The target calendar already has this event' });
+        return;
+      }
+      const moved = withTransaction(db, () => {
+        updateEventRecord(db, event.id, raw, meta);
+        const newest = getEventByIdForUser(db, event.id, req.user!.id)!.event;
+        return moveEventToCalendar(db, newest, target);
+      });
+      res.json({ event: { id: moved.id, calendarId: moved.calendar_id } });
       return;
     }
-    const target = getCalendarById(db, targetCalendarId);
-    if (!target || target.user_id !== req.user!.id) {
-      res.status(404).json({ error: 'Target calendar not found' });
-      return;
-    }
-    if (target.type !== 'local') {
-      res.status(403).json({ error: 'Cannot move into a read-only calendar' });
-      return;
-    }
-    const conflict = getEventByResource(db, target.id, event.resource);
-    if (conflict && !conflict.deleted) {
-      res.status(409).json({ error: 'The target calendar already has this event' });
-      return;
-    }
-    const moved = moveEventToCalendar(db, newest, target);
-    res.json({ event: { id: moved.id, calendarId: moved.calendar_id } });
+    updateEventRecord(db, event.id, raw, meta);
+    res.json({ event: { id: event.id, calendarId: calendar.id } });
   });
 
   router.delete('/events/:id', (req, res) => {

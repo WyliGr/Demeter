@@ -773,9 +773,13 @@ export function moveEventToCalendar(
 ): EventRow {
   if (event.calendar_id === targetCalendar.id) return event;
   const now = Date.now();
-  withTransaction(db, () => {
+  return withTransaction(db, () => {
     const oldToken = bumpSyncToken(db, event.calendar_id);
     const newToken = bumpSyncToken(db, targetCalendar.id);
+    db.prepare('DELETE FROM events WHERE calendar_id = ? AND resource = ? AND deleted = 1').run(
+      targetCalendar.id,
+      event.resource,
+    );
     db.prepare(
       'UPDATE events SET calendar_id = ?, change_seq = ?, updated_at = ? WHERE id = ?',
     ).run(targetCalendar.id, newToken, now, event.id);
@@ -815,8 +819,8 @@ export function moveEventToCalendar(
       event.created_at,
       now,
     );
+    return db.prepare('SELECT * FROM events WHERE id = ?').get(event.id) as unknown as EventRow;
   });
-  return db.prepare('SELECT * FROM events WHERE id = ?').get(event.id) as unknown as EventRow;
 }
 
 function escapeLike(value: string): string {
