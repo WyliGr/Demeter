@@ -1,9 +1,11 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { loadConfig } from './config.ts';
 import { closeDatabase, openDatabase } from './db.ts';
 import { authLimiter, cleanupSessions, hashPassword } from './auth.ts';
 import { countUsers, createCalendar, createUser } from './store.ts';
 import { createApp } from './app.ts';
-import { startSubscriptionScheduler } from './subscriptions.ts';
+import { startSubscriptionScheduler, waitForInFlightRefreshes } from './subscriptions.ts';
 
 const config = loadConfig();
 const db = openDatabase(config.dataDir);
@@ -25,8 +27,11 @@ if (countUsers(db) === 0) {
   if (config.adminPasswordFromEnv) {
     console.log('Admin password taken from DEMETER_ADMIN_PASSWORD.');
   } else {
-    console.log(`Generated admin password: ${config.adminPassword}`);
-    console.log('Store it now. Change DEMETER_ADMIN_PASSWORD or create another account and delete this one.');
+    const passwordFile = path.join(config.dataDir, 'initial-admin-password.txt');
+    fs.writeFileSync(passwordFile, config.adminPassword + '\n', { mode: 0o600 });
+    fs.chmodSync(passwordFile, 0o600);
+    console.log(`Generated admin password written to ${passwordFile} (mode 0600).`);
+    console.log('Read it, then delete this file. Change DEMETER_ADMIN_PASSWORD or create another account and delete this one.');
   }
 }
 
@@ -52,14 +57,18 @@ function shutdown(signal: string): void {
   console.log(`${signal}: shutting down`);
   stopScheduler();
   clearInterval(sessionTimer);
-  server.close(() => {
-    closeDatabase(db);
-    process.exit(0);
-  });
-  setTimeout(() => {
+  const forceExit = setTimeout(() => {
     closeDatabase(db);
     process.exit(1);
-  }, 10_000).unref();
+  }, 10_000);
+  forceExit.unref();
+  server.close(() => {
+    void waitForInFlightRefreshes().then(() => {
+      clearTimeout(forceExit);
+      closeDatabase(db);
+      process.exit(0);
+    });
+  });
 }
 
 process.on('SIGTERM', () => shutdown('SIGTERM'));

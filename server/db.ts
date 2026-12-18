@@ -81,6 +81,7 @@ CREATE TABLE IF NOT EXISTS events (
 CREATE INDEX IF NOT EXISTS idx_events_calendar ON events(calendar_id, deleted);
 CREATE INDEX IF NOT EXISTS idx_events_change ON events(calendar_id, change_seq);
 CREATE INDEX IF NOT EXISTS idx_events_range ON events(calendar_id, dtstart_utc, dtend_utc);
+CREATE INDEX IF NOT EXISTS idx_events_uid ON events(calendar_id, uid);
 `;
 
 interface Migration {
@@ -173,7 +174,14 @@ function migrate(db: Database): void {
 }
 
 export function openDatabase(dataDir: string): Database {
-  fs.mkdirSync(dataDir, { recursive: true });
+  fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+  if (process.platform !== 'win32') {
+    try {
+      fs.chmodSync(dataDir, 0o700);
+    } catch {
+      // best effort: directory may be owned by another user
+    }
+  }
   const db = new DatabaseSync(path.join(dataDir, 'demeter.db'));
   db.exec(SCHEMA);
   migrate(db);
@@ -181,6 +189,11 @@ export function openDatabase(dataDir: string): Database {
 }
 
 export function closeDatabase(db: Database): void {
+  try {
+    db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+  } catch {
+    // read-only or already closed: checkpoint not possible
+  }
   try {
     db.close();
   } catch {

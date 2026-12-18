@@ -17,6 +17,9 @@ import {
   dateKey,
   dayDiff,
   eventStart,
+  formatDayLong,
+  formatMonthYear,
+  formatWeekTitle,
   parseDateKey,
   rangeForView,
   startOfDay,
@@ -125,26 +128,30 @@ export default function App() {
         if (cancelled) return;
         setConfig(serverConfig);
         const stored = loadStoredAccounts();
-        const loaded = await Promise.all(
+        const settled = await Promise.allSettled(
           stored.map(async (session) => {
-            try {
-              const [me, calendars] = await Promise.all([
-                api.me(session.token),
-                api.calendars(session.token),
-              ]);
-              return {
-                token: session.token,
-                user: me.user,
-                calendars: calendars.calendars,
-              } as Account;
-            } catch (error) {
-              if (error instanceof ApiError && error.status === 401) return null;
-              throw error;
-            }
+            const [me, calendars] = await Promise.all([
+              api.me(session.token),
+              api.calendars(session.token),
+            ]);
+            return {
+              token: session.token,
+              user: me.user,
+              calendars: calendars.calendars,
+            } as Account;
           }),
         );
         if (cancelled) return;
-        const valid = loaded.filter((account): account is Account => account !== null);
+        const valid: Account[] = [];
+        let failed = 0;
+        settled.forEach((result) => {
+          if (result.status === 'fulfilled') {
+            valid.push(result.value);
+          } else if (!(result.reason instanceof ApiError && result.reason.status === 401)) {
+            failed += 1;
+          }
+        });
+        if (failed > 0) addToast('Some accounts could not be loaded.', 'error');
         setAccounts(valid);
         if (valid.length > 0) {
           setActiveAccountId((current) =>
@@ -203,6 +210,14 @@ export default function App() {
   const rangeStart = range.start.getTime();
   const rangeEnd = range.end.getTime();
   const hiddenKey = useMemo(() => [...hidden].sort().join(','), [hidden]);
+  const viewTitle =
+    view === 'year'
+      ? String(cursor.getFullYear())
+      : view === 'month'
+        ? formatMonthYear(cursor)
+        : view === 'week'
+          ? formatWeekTitle(cursor)
+          : formatDayLong(cursor);
 
   useEffect(() => {
     if (bootState !== 'ready' || accounts.length === 0) {
@@ -277,7 +292,9 @@ export default function App() {
   useEffect(() => {
     if (accounts.length === 0) return;
     const refresh = () => setEventsVersion((value) => value + 1);
-    const timer = window.setInterval(refresh, 60_000);
+    const timer = window.setInterval(() => {
+      if (!document.hidden) refresh();
+    }, 60_000);
     const onVisible = () => {
       if (document.visibilityState === 'visible') refresh();
     };
@@ -793,6 +810,9 @@ export default function App() {
 
   return (
     <div className="app-shell">
+      <div className="sr-only" role="status" aria-live="polite">
+        {`${view} view, ${viewTitle}`}
+      </div>
       <Sidebar
         accounts={accounts}
         hidden={hidden}

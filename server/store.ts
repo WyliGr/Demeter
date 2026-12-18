@@ -254,11 +254,12 @@ export function findApiTokenByHash(
       token_scope: ApiTokenScope;
       token_calendar_ids: string | null;
       token_expires_at: number | null;
+      token_last_used_at: number | null;
     })
   | undefined {
   return db
     .prepare(
-      `SELECT u.*, t.id AS token_id, t.scope AS token_scope, t.calendar_ids AS token_calendar_ids, t.expires_at AS token_expires_at
+      `SELECT u.*, t.id AS token_id, t.scope AS token_scope, t.calendar_ids AS token_calendar_ids, t.expires_at AS token_expires_at, t.last_used_at AS token_last_used_at
        FROM api_tokens t JOIN users u ON u.id = t.user_id
        WHERE t.token_hash = ?`,
     )
@@ -268,12 +269,16 @@ export function findApiTokenByHash(
         token_scope: ApiTokenScope;
         token_calendar_ids: string | null;
         token_expires_at: number | null;
+        token_last_used_at: number | null;
       })
     | undefined;
 }
 
 export function touchApiToken(db: Database, tokenId: string): void {
-  db.prepare('UPDATE api_tokens SET last_used_at = ? WHERE id = ?').run(Date.now(), tokenId);
+  const now = Date.now();
+  db.prepare(
+    'UPDATE api_tokens SET last_used_at = ? WHERE id = ? AND (last_used_at IS NULL OR last_used_at < ?)',
+  ).run(now, tokenId, now - 60_000);
 }
 
 export function deleteApiToken(db: Database, id: string, userId: number): boolean {
@@ -446,6 +451,22 @@ export function listActiveEvents(db: Database, calendarId: string): EventRow[] {
     .all(calendarId) as unknown as EventRow[];
 }
 
+export function listEventsInRange(
+  db: Database,
+  calendarId: string,
+  startMs: number,
+  endMs: number,
+): EventRow[] {
+  return db
+    .prepare(
+      `SELECT * FROM events
+       WHERE calendar_id = ? AND deleted = 0
+         AND (recurring = 1 OR (dtend_utc > ? AND dtstart_utc < ?))
+       ORDER BY dtstart_utc ASC`,
+    )
+    .all(calendarId, startMs, endMs) as unknown as EventRow[];
+}
+
 export function listChangedEvents(
   db: Database,
   calendarId: string,
@@ -478,6 +499,43 @@ export function findEventByUid(
     .get(calendarId, uid) as EventRow | undefined;
 }
 
+const CALENDAR_JOIN_COLUMNS = `
+  c.id AS c_id, c.user_id AS c_user_id, c.slug AS c_slug, c.name AS c_name,
+  c.description AS c_description, c.color AS c_color, c.timezone AS c_timezone,
+  c.type AS c_type, c.source_url AS c_source_url, c.refresh_minutes AS c_refresh_minutes,
+  c.sync_token AS c_sync_token, c.sort_order AS c_sort_order,
+  c.last_refresh_at AS c_last_refresh_at, c.last_refresh_error AS c_last_refresh_error,
+  c.created_at AS c_created_at, c.updated_at AS c_updated_at
+`;
+
+function splitEventWithCalendar(
+  row: EventRow & Record<string, unknown>,
+): { event: EventRow; calendar: CalendarRow } {
+  const calendar: CalendarRow = {
+    id: row.c_id as string,
+    user_id: row.c_user_id as number,
+    slug: row.c_slug as string,
+    name: row.c_name as string,
+    description: row.c_description as string,
+    color: row.c_color as string,
+    timezone: row.c_timezone as string,
+    type: row.c_type as 'local' | 'subscription',
+    source_url: row.c_source_url as string | null,
+    refresh_minutes: row.c_refresh_minutes as number,
+    sync_token: row.c_sync_token as number,
+    sort_order: row.c_sort_order as number,
+    last_refresh_at: row.c_last_refresh_at as number | null,
+    last_refresh_error: row.c_last_refresh_error as string | null,
+    created_at: row.c_created_at as number,
+    updated_at: row.c_updated_at as number,
+  };
+  const eventData: Record<string, unknown> = { ...row };
+  for (const key of Object.keys(row)) {
+    if (key.startsWith('c_')) delete eventData[key];
+  }
+  return { event: eventData as unknown as EventRow, calendar };
+}
+
 export function getEventByIdForUser(
   db: Database,
   eventId: string,
@@ -485,15 +543,13 @@ export function getEventByIdForUser(
 ): { event: EventRow; calendar: CalendarRow } | undefined {
   const row = db
     .prepare(
-      `SELECT e.*, c.id AS calendar_id
+      `SELECT e.*, ${CALENDAR_JOIN_COLUMNS}
        FROM events e JOIN calendars c ON c.id = e.calendar_id
        WHERE e.id = ? AND c.user_id = ?`,
     )
-    .get(eventId, userId) as EventRow | undefined;
+    .get(eventId, userId) as (EventRow & Record<string, unknown>) | undefined;
   if (!row) return undefined;
-  const calendar = getCalendarById(db, row.calendar_id);
-  if (!calendar) return undefined;
-  return { event: row, calendar };
+  return splitEventWithCalendar(row);
 }
 
 export function saveEvent(
@@ -852,7 +908,8 @@ export function searchEvents(
     : [userId, pattern, pattern, pattern, limit];
   const rows = db
     .prepare(
-      `SELECT e.* FROM events e
+      `SELECT e.*, ${CALENDAR_JOIN_COLUMNS}
+       FROM events e
        JOIN calendars c ON c.id = e.calendar_id
        WHERE c.user_id = ?
          AND e.deleted = 0
@@ -861,9 +918,9 @@ export function searchEvents(
        ORDER BY e.dtstart_utc ASC
        LIMIT ?`,
     )
-    .all(...params) as unknown as EventRow[];
-  return rows.flatMap((event) => {
-    const calendar = getCalendarById(db, event.calendar_id);
-    return calendar ? [{ ...event, calendar }] : [];
+    .all(...params) as unknown as (EventRow & Record<string, unknown>)[];
+  return rows.map((row) => {
+    const { event, calendar } = splitEventWithCalendar(row);
+    return { ...event, calendar };
   });
 }

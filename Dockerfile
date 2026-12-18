@@ -24,5 +24,5 @@ USER demeter
 VOLUME ["/data"]
 EXPOSE 5232
 HEALTHCHECK --interval=30s --timeout=3s --start-period=10s --retries=3 \
-  CMD wget -qO- http://127.0.0.1:5232/api/health >/dev/null || exit 1
+  CMD wget -qO- http://127.0.0.1:${DEMETER_PORT:-5232}/api/health >/dev/null || exit 1
 CMD ["node", "server/index.ts"]

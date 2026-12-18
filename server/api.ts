@@ -1,5 +1,6 @@
 import { Router, json, text as expressText } from 'express';
 import type { AppConfig } from './config.ts';
+import { USERNAME_RE } from './config.ts';
 import type { Database } from './db.ts';
 import {
   DUMMY_PASSWORD_HASH,
@@ -30,6 +31,7 @@ import {
   getUserByUsername,
   hashToken,
   listActiveEvents,
+  listEventsInRange,
   listApiTokens,
   listCalendars,
   listUsersForAdmin,
@@ -65,7 +67,6 @@ import { assertFeedUrl, refreshSubscription, type ValidatedFeedUrl } from './sub
 import { importIcsIntoCalendar } from './imports.ts';
 import { randomUUID } from 'node:crypto';
 
-const USERNAME_RE = /^[A-Za-z0-9._-]{3,32}$/;
 const REPEATS = new Set(['none', 'daily', 'weekly', 'monthly', 'yearly', 'custom', 'keep']);
 
 interface CalendarDto {
@@ -281,7 +282,12 @@ export function createApiRouter(db: Database, config: AppConfig): Router {
   router.use(json({ limit: '1mb' }));
 
   router.get('/health', (_req, res) => {
-    res.json({ ok: true, app: config.appName });
+    try {
+      db.prepare('SELECT 1').get();
+      res.json({ ok: true, app: config.appName });
+    } catch {
+      res.status(503).json({ ok: false, error: 'Database unavailable' });
+    }
   });
 
   router.get('/config', (_req, res) => {
@@ -387,6 +393,7 @@ export function createApiRouter(db: Database, config: AppConfig): Router {
     if (
       avatarColor !== undefined &&
       avatarColor !== null &&
+      avatarColor !== '' &&
       !/^#[0-9a-fA-F]{6}$/.test(String(avatarColor))
     ) {
       res.status(400).json({ error: 'Invalid avatar color' });
@@ -396,7 +403,11 @@ export function createApiRouter(db: Database, config: AppConfig): Router {
       displayName: displayName !== undefined ? text(displayName, 80) : undefined,
       timezone: timezone !== undefined ? text(timezone, 64) : undefined,
       avatarColor:
-        avatarColor !== undefined ? (avatarColor === null ? null : String(avatarColor).toLowerCase()) : undefined,
+        avatarColor !== undefined
+          ? avatarColor === null || avatarColor === ''
+            ? null
+            : String(avatarColor).toLowerCase()
+          : undefined,
     });
     res.json({ user: toPublicUser(user) });
   });
@@ -625,6 +636,10 @@ export function createApiRouter(db: Database, config: AppConfig): Router {
       res.status(400).json({ error: 'Invalid timezone' });
       return;
     }
+    if (req.body?.displayName !== undefined && !text(req.body.displayName, 80)) {
+      res.status(400).json({ error: 'Display name cannot be empty' });
+      return;
+    }
     if (req.body?.displayName !== undefined || req.body?.timezone !== undefined) {
       updateUserProfile(db, target.id, {
         displayName: req.body?.displayName !== undefined ? text(req.body.displayName, 80) : undefined,
@@ -691,10 +706,15 @@ export function createApiRouter(db: Database, config: AppConfig): Router {
       return;
     }
     const timezone = text(req.body?.timezone, 64);
+    const rawColor = text(req.body?.color, 16);
+    if (rawColor && !normalizeColor(rawColor)) {
+      res.status(400).json({ error: 'Invalid calendar color' });
+      return;
+    }
     const calendar = createCalendar(db, req.user!.id, {
       name,
       description: text(req.body?.description, 500),
-      color: normalizeColor(text(req.body?.color, 16)) ?? undefined,
+      color: normalizeColor(rawColor) ?? undefined,
       timezone: isValidTimeZone(timezone) ? timezone : req.user!.timezone,
     });
     res.status(201).json({ calendar: calendarDto(calendar, req.user!.username) });
@@ -715,10 +735,15 @@ export function createApiRouter(db: Database, config: AppConfig): Router {
       return;
     }
     const timezone = text(req.body?.timezone, 64);
+    const rawColor = text(req.body?.color, 16);
+    if (rawColor && !normalizeColor(rawColor)) {
+      res.status(400).json({ error: 'Invalid calendar color' });
+      return;
+    }
     const calendar = createCalendar(db, req.user!.id, {
       name,
       description: text(req.body?.description, 500),
-      color: normalizeColor(text(req.body?.color, 16)) ?? '#c76b4a',
+      color: normalizeColor(rawColor) ?? '#c76b4a',
       timezone: isValidTimeZone(timezone) ? timezone : req.user!.timezone,
       type: 'subscription',
       sourceUrl: validated.url.toString(),
@@ -743,11 +768,16 @@ export function createApiRouter(db: Database, config: AppConfig): Router {
       res.status(400).json({ error: 'Calendar name cannot be empty' });
       return;
     }
+    const rawColor = req.body?.color !== undefined ? text(req.body.color, 16) : undefined;
+    if (rawColor && !normalizeColor(rawColor)) {
+      res.status(400).json({ error: 'Invalid calendar color' });
+      return;
+    }
     const updated = updateCalendarRecord(db, calendar, {
       name: name || undefined,
       description:
         req.body?.description !== undefined ? text(req.body.description, 500) : undefined,
-      color: req.body?.color !== undefined ? normalizeColor(text(req.body.color, 16)) ?? undefined : undefined,
+      color: rawColor !== undefined ? normalizeColor(rawColor) ?? undefined : undefined,
     });
     res.json({ calendar: calendarDto(updated, req.user!.username) });
   });
@@ -839,7 +869,7 @@ export function createApiRouter(db: Database, config: AppConfig): Router {
     }
     const calendars = listCalendars(db, req.user!.id);
     const rawIds = typeof req.query.calendarIds === 'string' ? req.query.calendarIds : '';
-    const ids = rawIds ? rawIds.split(',').filter(Boolean) : [];
+    const ids = rawIds ? [...new Set(rawIds.split(',').filter(Boolean))] : [];
     const selected = ids.length
       ? calendars.filter((calendar) => ids.includes(calendar.id))
       : calendars;
@@ -850,21 +880,19 @@ export function createApiRouter(db: Database, config: AppConfig): Router {
 
     const events: Record<string, unknown>[] = [];
     for (const calendar of selected) {
-      for (const event of listActiveEvents(db, calendar.id)) {
+      for (const event of listEventsInRange(db, calendar.id, startMs, endMs)) {
         if (event.status === 'CANCELLED') continue;
         if (!event.recurring) {
-          if (event.dtend_utc > startMs && event.dtstart_utc < endMs) {
-            events.push(
-              eventDto(event, calendar, {
-                startMs: event.dtstart_utc,
-                endMs: event.dtend_utc,
-                allDay: Boolean(event.all_day),
-                startDate: event.start_date,
-                endDate: event.end_date,
-                isOverride: false,
-              }),
-            );
-          }
+          events.push(
+            eventDto(event, calendar, {
+              startMs: event.dtstart_utc,
+              endMs: event.dtend_utc,
+              allDay: Boolean(event.all_day),
+              startDate: event.start_date,
+              endDate: event.end_date,
+              isOverride: false,
+            }),
+          );
           continue;
         }
         for (const occurrence of expandOccurrences(

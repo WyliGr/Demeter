@@ -799,6 +799,10 @@ textarea {
   color: var(--color-base-content);
 }
 
+.color-swatch-custom:focus-within {
+  box-shadow: 0 0 0 2px var(--color-base-100), 0 0 0 4px var(--color-primary);
+}
+
 .color-swatch-custom input[type="color"] {
   position: absolute;
   inset: 0;
@@ -856,8 +860,13 @@ textarea {
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: repeat(7, 1fr);
   grid-auto-rows: minmax(0, 1fr);
+}
+
+.month-week {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  min-height: 0;
 }
 
 .month-cell {
@@ -878,7 +887,7 @@ textarea {
   border-right: none;
 }
 
-.month-cell:nth-last-child(-n + 7) {
+.month-week:last-child .month-cell {
   border-bottom: none;
 }
 
@@ -2013,5 +2022,16 @@ textarea {
 
   .topbar-title {
     max-width: 42vw;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }
