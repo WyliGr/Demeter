@@ -319,16 +319,17 @@ function eventProps(
   includeData: boolean,
   expandedData?: string | null,
 ): Record<string, string> {
+  const data = expandedData ?? event.raw;
   const props: Record<string, string> = {
     resourcetype: '<D:resourcetype/>',
     getetag: `<D:getetag>&quot;${escapeXml(event.etag)}&quot;</D:getetag>`,
     getcontenttype: '<D:getcontenttype>text/calendar; charset=utf-8; component=vevent</D:getcontenttype>',
-    getcontentlength: `<D:getcontentlength>${Buffer.byteLength(event.raw, 'utf8')}</D:getcontentlength>`,
+    getcontentlength: `<D:getcontentlength>${Buffer.byteLength(data, 'utf8')}</D:getcontentlength>`,
     getlastmodified: `<D:getlastmodified>${new Date(event.updated_at).toUTCString()}</D:getlastmodified>`,
     creationdate: `<D:creationdate>${new Date(event.created_at).toISOString()}</D:creationdate>`,
   };
   if (includeData) {
-    props['calendar-data'] = `<C:calendar-data>${escapeXml(expandedData ?? event.raw)}</C:calendar-data>`;
+    props['calendar-data'] = `<C:calendar-data>${escapeXml(data)}</C:calendar-data>`;
   }
   void username;
   void calendar;
