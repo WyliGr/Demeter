@@ -1,14 +1,26 @@
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import type { AddressInfo } from 'node:net';
 import {
   buildEventIcs,
   expandOccurrences,
+  expandResourceIcs,
   extractMeta,
   foldIcsLines,
   preservedEventParts,
   repeatFromRrule,
   rruleForRepeat,
 } from '../server/ics.ts';
+import { createApp } from '../server/app.ts';
+import { issueSession } from '../server/auth.ts';
+import type { AppConfig } from '../server/config.ts';
+import { closeDatabase, openDatabase } from '../server/db.ts';
+import { importIcsIntoCalendar } from '../server/imports.ts';
+import { createCalendar, createUser, listActiveEvents } from '../server/store.ts';
 import { zonedWallToUtc } from '../server/time.ts';
 
 test('zoned wall times follow DST offsets', () => {
@@ -204,4 +216,192 @@ test('writes UTC event times with a Z suffix', () => {
   });
   assert.match(raw, /DTSTART:20261120T100000Z/);
   assert.match(raw, /DTEND:20261120T110000Z/);
+});
+
+function tempImportDb(t: TestContext) {
+  const dataDir = mkdtempSync(path.join(tmpdir(), 'demeter-ics-'));
+  const db = openDatabase(dataDir);
+  t.after(() => {
+    closeDatabase(db);
+    rmSync(dataDir, { recursive: true, force: true });
+  });
+  const user = createUser(db, {
+    username: 'importer',
+    displayName: 'Importer',
+    passwordHash: 'x',
+    timezone: 'UTC',
+  });
+  const calendar = createCalendar(db, user.id, { name: 'Personal', timezone: 'UTC' });
+  return { db, calendar };
+}
+
+test('importIcsIntoCalendar accepts a BOM-prefixed .ics string', (t) => {
+  const { db, calendar } = tempImportDb(t);
+  const ics = '\uFEFF' + [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'PRODID:-//Demeter Test//EN',
+    'BEGIN:VEVENT',
+    'UID:bom@demeter',
+    'DTSTAMP:20261126T120000Z',
+    'DTSTART:20261201T100000Z',
+    'DTEND:20261201T103000Z',
+    'SUMMARY:BOM event',
+    'END:VEVENT',
+    'END:VCALENDAR',
+    '',
+  ].join('\r\n');
+  const result = importIcsIntoCalendar(db, calendar, ics);
+  assert.equal(result.ok, true);
+  assert.equal(result.added, 1);
+  const events = listActiveEvents(db, calendar.id);
+  assert.equal(events.length, 1);
+  assert.equal(events[0].summary, 'BOM event');
+});
+
+test('importIcsIntoCalendar rejects .ics over MAX_IMPORT_BYTES in UTF-8 bytes', (t) => {
+  const { db, calendar } = tempImportDb(t);
+  const big = '€'.repeat(4 * 1024 * 1024);
+  assert.ok(big.length <= 10 * 1024 * 1024);
+  assert.ok(Buffer.byteLength(big, 'utf8') > 10 * 1024 * 1024);
+  const result = importIcsIntoCalendar(db, calendar, big);
+  assert.equal(result.ok, false);
+  assert.match(result.error ?? '', /too large/);
+});
+
+const overrideBeforeMaster = [
+  'BEGIN:VCALENDAR',
+  'VERSION:2.0',
+  'PRODID:-//Demeter Test//EN',
+  'BEGIN:VEVENT',
+  'UID:series@demeter',
+  'DTSTAMP:20261126T120000Z',
+  'RECURRENCE-ID;TZID=Europe/Paris:20261202T100000',
+  'DTSTART;TZID=Europe/Paris:20261202T120000',
+  'DTEND;TZID=Europe/Paris:20261202T123000',
+  'SUMMARY:Moved instance',
+  'LOCATION:Elsewhere',
+  'END:VEVENT',
+  'BEGIN:VEVENT',
+  'UID:series@demeter',
+  'DTSTAMP:20261126T120000Z',
+  'DTSTART;TZID=Europe/Paris:20261201T100000',
+  'DTEND;TZID=Europe/Paris:20261201T103000',
+  'RRULE:FREQ=DAILY;COUNT=5',
+  'SUMMARY:Daily standup',
+  'END:VEVENT',
+  'END:VCALENDAR',
+  '',
+].join('\r\n');
+
+test('expandResourceIcs selects the master VEVENT when an override comes first', () => {
+  const expanded = expandResourceIcs(
+    overrideBeforeMaster,
+    Date.UTC(2026, 10, 30),
+    Date.UTC(2026, 11, 10),
+    'Europe/Paris',
+  );
+  assert.ok(expanded);
+  assert.equal((expanded.match(/BEGIN:VEVENT/g) ?? []).length, 5);
+  assert.match(expanded, /SUMMARY:Daily standup/);
+  assert.doesNotMatch(expanded, /Moved instance/);
+  assert.doesNotMatch(expanded, /LOCATION:Elsewhere/);
+  assert.doesNotMatch(expanded, /RECURRENCE-ID/);
+  assert.doesNotMatch(expanded, /RRULE/);
+  assert.match(expanded, /DTSTART:20261202T110000Z/);
+});
+
+function configFor(dataDir: string): AppConfig {
+  return {
+    dataDir,
+    port: 0,
+    host: '127.0.0.1',
+    appName: 'Demeter Test',
+    appVersion: 'test',
+    publicUrl: '',
+    adminUsername: 'admin',
+    adminPassword: 'secret123',
+    adminPasswordFromEnv: true,
+    allowSignup: true,
+    allowPrivateFeeds: true,
+    trustProxy: false,
+    sessionDays: 30,
+    subscriptionMinutes: 15,
+    distDir: path.join(dataDir, 'no-dist'),
+  };
+}
+
+test('CALDAV:expand uses the master VEVENT and getcontentlength matches calendar-data', async (t) => {
+  const dataDir = mkdtempSync(path.join(tmpdir(), 'demeter-ics-dav-'));
+  const db = openDatabase(dataDir);
+  const user = createUser(db, {
+    username: 'admin',
+    displayName: 'Admin',
+    passwordHash: 'x',
+    timezone: 'Europe/Paris',
+    isAdmin: true,
+  });
+  createCalendar(db, user.id, {
+    name: 'Personal',
+    color: '#2f6b4f',
+    timezone: 'Europe/Paris',
+  });
+  const app = createApp(db, configFor(dataDir));
+  const server = app.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const auth = `Bearer ${issueSession(db, user.id, 1)}`;
+
+  t.after(async () => {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    closeDatabase(db);
+    rmSync(dataDir, { recursive: true, force: true });
+  });
+
+  const put = await fetch(`${base}/calendars/admin/personal/series.ics`, {
+    method: 'PUT',
+    headers: {
+      Authorization: auth,
+      'Content-Type': 'text/calendar',
+      'If-None-Match': '*',
+    },
+    body: overrideBeforeMaster,
+  });
+  assert.equal(put.status, 201);
+  await put.text();
+
+  const report = await fetch(`${base}/calendars/admin/personal/`, {
+    method: 'REPORT',
+    headers: {
+      Authorization: auth,
+      'Content-Type': 'application/xml',
+      Depth: '1',
+    },
+    body:
+      '<C:calendar-query xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav">' +
+      '<D:prop><D:getcontentlength/><C:calendar-data>' +
+      '<C:expand start="20261130T000000Z" end="20261210T000000Z"/>' +
+      '</C:calendar-data></D:prop>' +
+      '<C:filter><C:comp-filter name="VCALENDAR"><C:comp-filter name="VEVENT">' +
+      '<C:time-range start="20261130T000000Z" end="20261210T000000Z"/>' +
+      '</C:comp-filter></C:comp-filter></C:filter></C:calendar-query>',
+  });
+  assert.equal(report.status, 207);
+  const xml = await report.text();
+
+  const dataMatch = /<C:calendar-data>([\s\S]*?)<\/C:calendar-data>/.exec(xml);
+  assert.ok(dataMatch, 'calendar-data missing from the REPORT response');
+  const lengthMatch = /<D:getcontentlength>(\d+)<\/D:getcontentlength>/.exec(xml);
+  assert.ok(lengthMatch, 'getcontentlength missing from the REPORT response');
+  const decoded = dataMatch[1]
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&amp;/g, '&');
+  assert.equal(Number(lengthMatch[1]), Buffer.byteLength(decoded, 'utf8'));
+  assert.match(decoded, /SUMMARY:Daily standup/);
+  assert.doesNotMatch(decoded, /Moved instance/);
+  assert.doesNotMatch(decoded, /RECURRENCE-ID/);
+  assert.doesNotMatch(decoded, /RRULE/);
 });

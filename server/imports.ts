@@ -6,7 +6,12 @@ import {
   getEventByResource,
   saveEvent,
 } from './store.ts';
-import { buildImportedResource, extractMeta, resourceNameForUid } from './ics.ts';
+import {
+  buildImportedResource,
+  extractMeta,
+  parseIcs,
+  resourceNameForUid,
+} from './ics.ts';
 
 const MAX_IMPORT_BYTES = 10 * 1024 * 1024;
 
@@ -27,13 +32,12 @@ export function importIcsIntoCalendar(
   calendar: CalendarRow,
   icsText: string,
 ): ImportResult {
-  if (icsText.length > MAX_IMPORT_BYTES) {
+  if (Buffer.byteLength(icsText, 'utf8') > MAX_IMPORT_BYTES) {
     return { ok: false, error: 'The file is too large (10 MB max).', added: 0, updated: 0, skipped: 0 };
   }
   let sourceCalendar: ICAL.Component;
   try {
-    sourceCalendar = new ICAL.Component(ICAL.parse(icsText.replace(/^\\uFEFF/, '')));
-    if (sourceCalendar.name !== 'vcalendar') throw new Error('Not an iCalendar object');
+    sourceCalendar = parseIcs(icsText);
   } catch (error) {
     return {
       ok: false,

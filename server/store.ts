@@ -712,6 +712,10 @@ export function deleteUserSessions(db: Database, userId: number, keepTokenHash?:
   }
 }
 
+export function deleteUserApiTokens(db: Database, userId: number): void {
+  db.prepare('DELETE FROM api_tokens WHERE user_id = ?').run(userId);
+}
+
 export function countAdmins(db: Database): number {
   const row = db
     .prepare('SELECT COUNT(*) AS count FROM users WHERE is_admin = 1')

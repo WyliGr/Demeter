@@ -26,6 +26,7 @@ interface RequestOptions {
   token?: string;
   method?: string;
   body?: unknown;
+  signal?: AbortSignal;
 }
 
 async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
@@ -36,6 +37,7 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
     method: options.method ?? 'GET',
     headers,
     body: options.body === undefined ? undefined : JSON.stringify(options.body),
+    signal: options.signal,
   });
   const text = await response.text();
   let data: unknown = null;
@@ -211,9 +213,9 @@ export const api = {
     return request<{ ok: boolean }>('/password', { token, method: 'POST', body: input });
   },
 
-  search(token: string, query: string): Promise<{ results: SearchResult[] }> {
+  search(token: string, query: string, signal?: AbortSignal): Promise<{ results: SearchResult[] }> {
     const params = new URLSearchParams({ q: query, limit: '40' });
-    return request<{ results: SearchResult[] }>(`/search?${params.toString()}`, { token });
+    return request<{ results: SearchResult[] }>(`/search?${params.toString()}`, { token, signal });
   },
 
   users(token: string): Promise<{ users: ManagedUser[] }> {
