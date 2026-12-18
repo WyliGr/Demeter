@@ -1,0 +1,28 @@
+services:
+  demeter:
+    build: .
+    image: demeter:latest
+    container_name: demeter
+    restart: unless-stopped
+    ports:
+      - "5232:5232"
+    environment:
+      DEMETER_ADMIN_USERNAME: ${DEMETER_ADMIN_USERNAME:-admin}
+      DEMETER_ADMIN_PASSWORD: ${DEMETER_ADMIN_PASSWORD:-}
+      DEMETER_ALLOW_SIGNUP: ${DEMETER_ALLOW_SIGNUP:-true}
+      DEMETER_ALLOW_PRIVATE_FEEDS: ${DEMETER_ALLOW_PRIVATE_FEEDS:-false}
+      DEMETER_PUBLIC_URL: ${DEMETER_PUBLIC_URL:-}
+      DEMETER_SUBSCRIPTION_MINUTES: ${DEMETER_SUBSCRIPTION_MINUTES:-15}
+      DEMETER_SESSION_DAYS: ${DEMETER_SESSION_DAYS:-30}
+      DEMETER_TRUST_PROXY: ${DEMETER_TRUST_PROXY:-false}
+    volumes:
+      - demeter-data:/data
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:5232/api/health"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+
+volumes:
+  demeter-data:
