@@ -500,13 +500,13 @@ function registerTools(
         'Create a new event in one of the user\'s own calendars. Requires a read_write token and a local calendar; subscription calendars are read-only. All-day events take YYYY-MM-DD dates, timed events take ISO-8601 date-times. `reminder` is minutes before the start (0-40320, null for no alarm).',
       inputSchema: {
         calendarId: z.string().min(1).describe('Target calendar id from list_calendars'),
-        title: z.string().min(1).describe('Event title'),
+        title: z.string().min(1).max(500).describe('Event title'),
         start: z.string().describe('ISO-8601 start, or YYYY-MM-DD when allDay is true'),
         end: z.string().describe('ISO-8601 end, or YYYY-MM-DD when allDay is true'),
         allDay: z.boolean().default(false).describe('Create an all-day event (default false)'),
-        description: z.string().optional().describe('Event description'),
-        location: z.string().optional().describe('Event location'),
-        tzid: z.string().optional().describe('IANA time zone, defaults to the calendar timezone'),
+        description: z.string().max(20_000).optional().describe('Event description'),
+        location: z.string().max(500).optional().describe('Event location'),
+        tzid: z.string().max(64).optional().describe('IANA time zone, defaults to the calendar timezone'),
         repeat: z
           .enum(REPEATS)
           .default('none')
@@ -579,13 +579,13 @@ function registerTools(
         'Update an existing event. Every field is optional: omitted fields keep their stored value. Requires a read_write token. Pass `calendarId` to move the event to another local calendar. Subscription calendars and events with custom recurrence overrides cannot be edited.',
       inputSchema: {
         eventId: z.string().min(1).describe('The event id to update'),
-        title: z.string().min(1).optional().describe('New title'),
+        title: z.string().min(1).max(500).optional().describe('New title'),
         start: z.string().optional().describe('New ISO-8601 start, or YYYY-MM-DD when allDay'),
         end: z.string().optional().describe('New ISO-8601 end, or YYYY-MM-DD when allDay'),
         allDay: z.boolean().optional().describe('Switch between all-day and timed'),
-        description: z.string().optional().describe('New description'),
-        location: z.string().optional().describe('New location'),
-        tzid: z.string().optional().describe('New IANA time zone'),
+        description: z.string().max(20_000).optional().describe('New description'),
+        location: z.string().max(500).optional().describe('New location'),
+        tzid: z.string().max(64).optional().describe('New IANA time zone'),
         repeat: z
           .enum(REPEATS)
           .optional()

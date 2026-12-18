@@ -383,6 +383,7 @@ export function createApiRouter(db: Database, config: AppConfig): Router {
     if (
       avatarColor !== undefined &&
       avatarColor !== null &&
+      avatarColor !== '' &&
       !/^#[0-9a-fA-F]{6}$/.test(String(avatarColor))
     ) {
       res.status(400).json({ error: 'Invalid avatar color' });
@@ -392,7 +393,11 @@ export function createApiRouter(db: Database, config: AppConfig): Router {
       displayName: displayName !== undefined ? text(displayName, 80) : undefined,
       timezone: timezone !== undefined ? text(timezone, 64) : undefined,
       avatarColor:
-        avatarColor !== undefined ? (avatarColor === null ? null : String(avatarColor).toLowerCase()) : undefined,
+        avatarColor !== undefined
+          ? avatarColor === null || avatarColor === ''
+            ? null
+            : String(avatarColor).toLowerCase()
+          : undefined,
     });
     res.json({ user: toPublicUser(user) });
   });
@@ -612,6 +617,10 @@ export function createApiRouter(db: Database, config: AppConfig): Router {
       res.status(400).json({ error: 'Invalid timezone' });
       return;
     }
+    if (req.body?.displayName !== undefined && !text(req.body.displayName, 80)) {
+      res.status(400).json({ error: 'Display name cannot be empty' });
+      return;
+    }
     if (req.body?.displayName !== undefined || req.body?.timezone !== undefined) {
       updateUserProfile(db, target.id, {
         displayName: req.body?.displayName !== undefined ? text(req.body.displayName, 80) : undefined,
@@ -677,10 +686,15 @@ export function createApiRouter(db: Database, config: AppConfig): Router {
       return;
     }
     const timezone = text(req.body?.timezone, 64);
+    const rawColor = text(req.body?.color, 16);
+    if (rawColor && !normalizeColor(rawColor)) {
+      res.status(400).json({ error: 'Invalid calendar color' });
+      return;
+    }
     const calendar = createCalendar(db, req.user!.id, {
       name,
       description: text(req.body?.description, 500),
-      color: normalizeColor(text(req.body?.color, 16)) ?? undefined,
+      color: normalizeColor(rawColor) ?? undefined,
       timezone: isValidTimeZone(timezone) ? timezone : req.user!.timezone,
     });
     res.status(201).json({ calendar: calendarDto(calendar, req.user!.username) });
@@ -705,10 +719,15 @@ export function createApiRouter(db: Database, config: AppConfig): Router {
       return;
     }
     const timezone = text(req.body?.timezone, 64);
+    const rawColor = text(req.body?.color, 16);
+    if (rawColor && !normalizeColor(rawColor)) {
+      res.status(400).json({ error: 'Invalid calendar color' });
+      return;
+    }
     const calendar = createCalendar(db, req.user!.id, {
       name,
       description: text(req.body?.description, 500),
-      color: normalizeColor(text(req.body?.color, 16)) ?? '#c76b4a',
+      color: normalizeColor(rawColor) ?? '#c76b4a',
       timezone: isValidTimeZone(timezone) ? timezone : req.user!.timezone,
       type: 'subscription',
       sourceUrl: parsed.toString(),
@@ -733,11 +752,16 @@ export function createApiRouter(db: Database, config: AppConfig): Router {
       res.status(400).json({ error: 'Calendar name cannot be empty' });
       return;
     }
+    const rawColor = req.body?.color !== undefined ? text(req.body.color, 16) : undefined;
+    if (rawColor && !normalizeColor(rawColor)) {
+      res.status(400).json({ error: 'Invalid calendar color' });
+      return;
+    }
     const updated = updateCalendarRecord(db, calendar, {
       name: name || undefined,
       description:
         req.body?.description !== undefined ? text(req.body.description, 500) : undefined,
-      color: req.body?.color !== undefined ? normalizeColor(text(req.body.color, 16)) ?? undefined : undefined,
+      color: rawColor !== undefined ? normalizeColor(rawColor) ?? undefined : undefined,
     });
     res.json({ calendar: calendarDto(updated, req.user!.username) });
   });
