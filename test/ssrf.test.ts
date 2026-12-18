@@ -108,7 +108,7 @@ test('POST /api/subscriptions rejects unsafe feed URLs without creating calendar
   const admin = createUser(db, {
     username: 'admin',
     displayName: 'Admin',
-    passwordHash: hashPassword('secret123'),
+    passwordHash: await hashPassword('secret123'),
     timezone: 'UTC',
     isAdmin: true,
   });
