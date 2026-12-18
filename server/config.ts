@@ -53,7 +53,7 @@ export function loadConfig(): AppConfig {
     adminUsername,
     adminPassword,
     adminPasswordFromEnv: Boolean(envPassword),
-    allowSignup: envBool('DEMETER_ALLOW_SIGNUP', true),
+    allowSignup: envBool('DEMETER_ALLOW_SIGNUP', false),
     allowPrivateFeeds: envBool('DEMETER_ALLOW_PRIVATE_FEEDS', false),
     trustProxy: envBool('DEMETER_TRUST_PROXY', false),
     sessionDays: envInt('DEMETER_SESSION_DAYS', 30),

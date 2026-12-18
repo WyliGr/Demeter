@@ -44,6 +44,7 @@ import {
   updateUserPassword,
   updateUserProfile,
   normalizeColor,
+  withTransaction,
   type ApiTokenRow,
   type ApiTokenScope,
   type CalendarRow,
@@ -60,7 +61,7 @@ import {
   rruleForRepeat,
 } from './ics.ts';
 import { isValidTimeZone, utcToWall } from './time.ts';
-import { refreshSubscription } from './subscriptions.ts';
+import { assertFeedUrl, refreshSubscription, type ValidatedFeedUrl } from './subscriptions.ts';
 import { importIcsIntoCalendar } from './imports.ts';
 import { randomUUID } from 'node:crypto';
 
@@ -706,15 +707,11 @@ export function createApiRouter(db: Database, config: AppConfig): Router {
       res.status(400).json({ error: 'Name and URL are required' });
       return;
     }
-    let parsed: URL;
+    let validated: ValidatedFeedUrl;
     try {
-      parsed = new URL(sourceUrl);
-    } catch {
-      res.status(400).json({ error: 'Invalid feed URL' });
-      return;
-    }
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-      res.status(400).json({ error: 'Feed URL must use http or https' });
+      validated = await assertFeedUrl(sourceUrl, config);
+    } catch (error) {
+      res.status(400).json({ error: error instanceof Error ? error.message : 'Invalid feed URL' });
       return;
     }
     const timezone = text(req.body?.timezone, 64);
@@ -724,7 +721,7 @@ export function createApiRouter(db: Database, config: AppConfig): Router {
       color: normalizeColor(text(req.body?.color, 16)) ?? '#c76b4a',
       timezone: isValidTimeZone(timezone) ? timezone : req.user!.timezone,
       type: 'subscription',
-      sourceUrl: parsed.toString(),
+      sourceUrl: validated.url.toString(),
       refreshMinutes: config.subscriptionMinutes,
     });
     const refresh = await refreshSubscription(db, config, calendar);
@@ -1033,33 +1030,36 @@ export function createApiRouter(db: Database, config: AppConfig): Router {
     const meta = extractMeta(raw, timing.tzid);
     meta.startUtc = timing.startUtc;
     meta.endUtc = timing.endUtc;
-    updateEventRecord(db, event.id, raw, meta);
 
-    const newest = getEventByIdForUser(db, event.id, req.user!.id)!.event;
     const targetCalendarId =
       typeof req.body?.calendarId === 'string' && req.body.calendarId !== calendar.id
         ? req.body.calendarId
         : null;
-    if (!targetCalendarId) {
-      res.json({ event: { id: event.id, calendarId: calendar.id } });
+    if (targetCalendarId) {
+      const target = getCalendarById(db, targetCalendarId);
+      if (!target || target.user_id !== req.user!.id) {
+        res.status(404).json({ error: 'Target calendar not found' });
+        return;
+      }
+      if (target.type !== 'local') {
+        res.status(403).json({ error: 'Cannot move into a read-only calendar' });
+        return;
+      }
+      const conflict = getEventByResource(db, target.id, event.resource);
+      if (conflict && !conflict.deleted) {
+        res.status(409).json({ error: 'The target calendar already has this event' });
+        return;
+      }
+      const moved = withTransaction(db, () => {
+        updateEventRecord(db, event.id, raw, meta);
+        const newest = getEventByIdForUser(db, event.id, req.user!.id)!.event;
+        return moveEventToCalendar(db, newest, target);
+      });
+      res.json({ event: { id: moved.id, calendarId: moved.calendar_id } });
       return;
     }
-    const target = getCalendarById(db, targetCalendarId);
-    if (!target || target.user_id !== req.user!.id) {
-      res.status(404).json({ error: 'Target calendar not found' });
-      return;
-    }
-    if (target.type !== 'local') {
-      res.status(403).json({ error: 'Cannot move into a read-only calendar' });
-      return;
-    }
-    const conflict = getEventByResource(db, target.id, event.resource);
-    if (conflict && !conflict.deleted) {
-      res.status(409).json({ error: 'The target calendar already has this event' });
-      return;
-    }
-    const moved = moveEventToCalendar(db, newest, target);
-    res.json({ event: { id: moved.id, calendarId: moved.calendar_id } });
+    updateEventRecord(db, event.id, raw, meta);
+    res.json({ event: { id: event.id, calendarId: calendar.id } });
   });
 
   router.delete('/events/:id', (req, res) => {
