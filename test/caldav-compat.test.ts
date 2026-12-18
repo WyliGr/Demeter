@@ -220,6 +220,34 @@ test('CalDAV client compatibility', async (t) => {
     assert.equal(rewrite.status, 204);
   });
 
+  await t.test('PUT with a changed UID on an existing resource is rejected', async () => {
+    const put = await dav('/calendars/admin/personal/mutation.ics', {
+      method: 'PUT',
+      body: dailySeries('mutation@demeter'),
+      headers: { 'Content-Type': 'text/calendar', 'If-None-Match': '*' },
+    });
+    assert.equal(put.status, 201);
+
+    const changed = await dav('/calendars/admin/personal/mutation.ics', {
+      method: 'PUT',
+      body: dailySeries('mutated@demeter').replace('Daily standup', 'Changed summary'),
+      headers: { 'Content-Type': 'text/calendar' },
+    });
+    assert.equal(changed.status, 403);
+    const body = await changed.text();
+    assert.match(body, /valid-calendar-data/);
+
+    const original = await fetch(`${base}/calendars/admin/personal/mutation.ics`, {
+      headers: { Authorization: auth },
+    });
+    assert.equal(original.status, 200);
+    const xml = await original.text();
+    assert.match(xml, /UID:mutation@demeter/);
+    assert.match(xml, /SUMMARY:Daily standup/);
+    assert.doesNotMatch(xml, /mutated@demeter/);
+    assert.doesNotMatch(xml, /Changed summary/);
+  });
+
   await t.test('unsupported properties do not become D:unknown', async () => {
     const report = await dav('/principals/admin/', {
       body:

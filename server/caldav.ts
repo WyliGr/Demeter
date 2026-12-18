@@ -814,6 +814,10 @@ export function createDavRouter(db: Database, config: AppConfig): Router {
       return;
     }
     const existing = getEventByResource(db, calendar.id, resource);
+    if (existing && !existing.deleted && existing.uid !== uid) {
+      davError(res, 403, 'valid-calendar-data');
+      return;
+    }
     if (ifMatchFailed(req, existing)) {
       res.status(412).send('Precondition failed');
       return;
