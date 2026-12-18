@@ -175,6 +175,13 @@ function migrate(db: Database): void {
 
 export function openDatabase(dataDir: string): Database {
   fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+  if (process.platform !== 'win32') {
+    try {
+      fs.chmodSync(dataDir, 0o700);
+    } catch {
+      // best effort: directory may be owned by another user
+    }
+  }
   const db = new DatabaseSync(path.join(dataDir, 'demeter.db'));
   db.exec(SCHEMA);
   migrate(db);

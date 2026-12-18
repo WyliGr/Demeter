@@ -123,3 +123,22 @@ test('openDatabase creates dataDir with 0700 and closeDatabase checkpoints WAL',
   closeDatabase(reopened);
   closeDatabase(reopened);
 });
+
+test('openDatabase tightens pre-existing dataDir permissions to 0700', (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'demeter-ops-perms-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const dataDir = path.join(root, 'data');
+  fs.mkdirSync(dataDir, { recursive: true });
+  if (process.platform !== 'win32') {
+    fs.chmodSync(dataDir, 0o755);
+    assert.equal(fs.statSync(dataDir).mode & 0o777, 0o755, 'precondition: dataDir starts at 0755');
+  }
+
+  const db = openDatabase(dataDir);
+  t.after(() => closeDatabase(db));
+
+  if (process.platform !== 'win32') {
+    const mode = fs.statSync(dataDir).mode & 0o777;
+    assert.equal(mode, 0o700, `dataDir mode is ${mode.toString(8)}`);
+  }
+});
