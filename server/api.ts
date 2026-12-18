@@ -28,6 +28,7 @@ import {
   getUserByUsername,
   hashToken,
   listActiveEvents,
+  listEventsInRange,
   listApiTokens,
   listCalendars,
   listUsersForAdmin,
@@ -853,7 +854,7 @@ export function createApiRouter(db: Database, config: AppConfig): Router {
     }
     const calendars = listCalendars(db, req.user!.id);
     const rawIds = typeof req.query.calendarIds === 'string' ? req.query.calendarIds : '';
-    const ids = rawIds ? rawIds.split(',').filter(Boolean) : [];
+    const ids = rawIds ? [...new Set(rawIds.split(',').filter(Boolean))] : [];
     const selected = ids.length
       ? calendars.filter((calendar) => ids.includes(calendar.id))
       : calendars;
@@ -864,21 +865,19 @@ export function createApiRouter(db: Database, config: AppConfig): Router {
 
     const events: Record<string, unknown>[] = [];
     for (const calendar of selected) {
-      for (const event of listActiveEvents(db, calendar.id)) {
+      for (const event of listEventsInRange(db, calendar.id, startMs, endMs)) {
         if (event.status === 'CANCELLED') continue;
         if (!event.recurring) {
-          if (event.dtend_utc > startMs && event.dtstart_utc < endMs) {
-            events.push(
-              eventDto(event, calendar, {
-                startMs: event.dtstart_utc,
-                endMs: event.dtend_utc,
-                allDay: Boolean(event.all_day),
-                startDate: event.start_date,
-                endDate: event.end_date,
-                isOverride: false,
-              }),
-            );
-          }
+          events.push(
+            eventDto(event, calendar, {
+              startMs: event.dtstart_utc,
+              endMs: event.dtend_utc,
+              allDay: Boolean(event.all_day),
+              startDate: event.start_date,
+              endDate: event.end_date,
+              isOverride: false,
+            }),
+          );
           continue;
         }
         for (const occurrence of expandOccurrences(

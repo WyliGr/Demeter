@@ -17,6 +17,7 @@ import {
   getEventByIdForUser,
   getEventByResource,
   listActiveEvents,
+  listEventsInRange,
   listCalendars,
   moveEventToCalendar,
   saveEvent,
@@ -233,12 +234,10 @@ function gatherOccurrences(
 ): LocatedOccurrence[] {
   const rows: LocatedOccurrence[] = [];
   for (const calendar of calendars) {
-    for (const event of listActiveEvents(db, calendar.id)) {
+    for (const event of listEventsInRange(db, calendar.id, startMs, endMs)) {
       if (event.status === 'CANCELLED') continue;
       if (!event.recurring) {
-        if (event.dtend_utc > startMs && event.dtstart_utc < endMs) {
-          rows.push({ event, calendar, ...masterOccurrence(event) });
-        }
+        rows.push({ event, calendar, ...masterOccurrence(event) });
         continue;
       }
       for (const occurrence of expandOccurrences(event.raw, startMs, endMs, calendar.timezone)) {

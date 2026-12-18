@@ -241,7 +241,9 @@ export function extractMeta(raw: string, fallbackTz: string): EventMeta {
   const description = propertyText(master.getFirstPropertyValue('description'));
   const location = propertyText(master.getFirstPropertyValue('location'));
   const status = (propertyText(master.getFirstPropertyValue('status')) || 'CONFIRMED').toUpperCase();
-  const sequence = Number(master.getFirstPropertyValue('sequence') ?? 0);
+  const rawSeq = master.getFirstPropertyValue('sequence');
+  const parsedSeq = Number.parseInt(String(rawSeq ?? ''), 10);
+  const sequence = Number.isFinite(parsedSeq) ? parsedSeq : 0;
   const rr = master.getFirstPropertyValue('rrule');
   const rrule = rr ? rr.toString() : null;
   const allDay = Boolean(dtstart.isDate);
@@ -355,12 +357,25 @@ export function expandOccurrences(
   const vevents = calendar.getAllSubcomponents('vevent');
   if (vevents.length === 0) return [];
 
-  const overrides = new Map<number, ICAL.Component>();
   const masters: ICAL.Component[] = [];
+  const overrideEntries: { component: ICAL.Component; recurrenceId: ICAL.Time }[] = [];
   for (const component of vevents) {
     const recurrenceId = component.getFirstPropertyValue('recurrence-id') as ICAL.Time | null;
-    if (recurrenceId) overrides.set(overrideKey(recurrenceId, fallbackTz), component);
+    if (recurrenceId) overrideEntries.push({ component, recurrenceId });
     else masters.push(component);
+  }
+
+  // Floating RECURRENCE-ID values must resolve in the master event's TZID,
+  // not the calendar fallback, so override keys match master occurrence keys.
+  let masterTzid = fallbackTz;
+  if (masters.length > 0) {
+    const firstDtstart = masters[0].getFirstPropertyValue('dtstart') as ICAL.Time | null;
+    if (firstDtstart) masterTzid = timeZoneOf(firstDtstart, fallbackTz);
+  }
+
+  const overrides = new Map<number, ICAL.Component>();
+  for (const { component, recurrenceId } of overrideEntries) {
+    overrides.set(overrideKey(recurrenceId, masterTzid), component);
   }
 
   const occurrences: Occurrence[] = [];

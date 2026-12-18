@@ -81,6 +81,7 @@ CREATE TABLE IF NOT EXISTS events (
 CREATE INDEX IF NOT EXISTS idx_events_calendar ON events(calendar_id, deleted);
 CREATE INDEX IF NOT EXISTS idx_events_change ON events(calendar_id, change_seq);
 CREATE INDEX IF NOT EXISTS idx_events_range ON events(calendar_id, dtstart_utc, dtend_utc);
+CREATE INDEX IF NOT EXISTS idx_events_uid ON events(calendar_id, uid);
 `;
 
 interface Migration {

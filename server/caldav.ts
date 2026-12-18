@@ -11,6 +11,7 @@ import {
   getCalendarById,
   getEventByResource,
   listActiveEvents,
+  listEventsInRange,
   listCalendars,
   listChangedEvents,
   normalizeColor,
@@ -614,7 +615,7 @@ export function createDavRouter(db: Database, config: AppConfig): Router {
         return;
       }
       const ics = buildFreeBusy(
-        listActiveEvents(db, calendar.id),
+        listEventsInRange(db, calendar.id, start, end),
         calendar.timezone,
         start,
         end,
@@ -674,7 +675,11 @@ export function createDavRouter(db: Database, config: AppConfig): Router {
       const wantsTodo = componentNames.includes('VTODO') && !componentNames.includes('VEVENT');
       const responses: string[] = [];
       if (!wantsTodo) {
-        for (const event of listActiveEvents(db, calendar.id)) {
+        const hasRange = timeRange !== undefined || expand !== null;
+        const events = hasRange
+          ? listEventsInRange(db, calendar.id, rangeStart, rangeEnd)
+          : listActiveEvents(db, calendar.id);
+        for (const event of events) {
           const overlaps = event.recurring
             ? eventOverlaps(event.raw, rangeStart, rangeEnd, calendar.timezone)
             : event.dtend_utc > rangeStart && event.dtstart_utc < rangeEnd;

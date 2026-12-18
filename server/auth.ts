@@ -119,10 +119,13 @@ export function authenticateApiToken(
   if (!token) return undefined;
   const found = findApiTokenByHash(db, hashToken(token));
   if (!found) return undefined;
-  if (found.token_expires_at !== null && found.token_expires_at <= Date.now()) {
+  const now = Date.now();
+  if (found.token_expires_at !== null && found.token_expires_at <= now) {
     return undefined;
   }
-  touchApiToken(db, found.token_id);
+  if (found.token_last_used_at === null || now - found.token_last_used_at >= 60_000) {
+    touchApiToken(db, found.token_id);
+  }
   return {
     user: toPublicUser(found),
     scope: found.token_scope,
