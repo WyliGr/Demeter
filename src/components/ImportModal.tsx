@@ -77,9 +77,14 @@ export function ImportModal({ accounts, calendar, accountId, onClose, onDone }: 
           type="file"
           accept=".ics,text/calendar"
           className="file-input w-full"
+          disabled={busy}
           onChange={(event) => {
-            const file = event.target.files?.[0];
-            if (file) void runImport(file);
+            const input = event.target;
+            const file = input.files?.[0];
+            if (!file) return;
+            void runImport(file).finally(() => {
+              input.value = '';
+            });
           }}
         />
 

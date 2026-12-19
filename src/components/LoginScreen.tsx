@@ -1,4 +1,4 @@
-import { CalendarDays, Layers, RefreshCw, ShieldCheck } from 'lucide-react';
+import { CalendarDays } from 'lucide-react';
 import type { LoginResponse, ServerConfig } from '../types.ts';
 import { LoginForm } from './LoginForm.tsx';
 import { Logo } from './Logo.tsx';
@@ -26,48 +26,25 @@ export function LoginScreen({ config, onSuccess }: LoginScreenProps) {
           <h1>
             Your calendar,
             <br />
-            on your <em>own</em> ground.
+            on your own ground.
           </h1>
           <p className="login-art-copy">
             A CalDAV server and calendar app that live where you do. Sync every device, keep
             several accounts and calendars in view, and pull any ICS feed straight into the server.
           </p>
-          <div className="login-features">
-            <span className="login-feature">
-              <ShieldCheck size={12} /> Private by default
-            </span>
-            <span className="login-feature">
-              <Layers size={12} /> Multiple accounts
-            </span>
-            <span className="login-feature">
-              <RefreshCw size={12} /> Read-only ICS feeds
-            </span>
-          </div>
+          <p className="login-art-copy" style={{ marginTop: '12px' }}>
+            Private by default · Multiple accounts · Read-only ICS feeds
+          </p>
         </div>
 
         <div className="login-art-foot">
-          Demeter {config.version} · CalDAV server, self-hosted
+          {config.appName} {config.version} · CalDAV server, self-hosted
         </div>
       </section>
 
       <section className="login-panel">
         <div className="login-card">
-          <div className="login-brand">
-            <span className="brand-mark">
-              <Logo size={17} />
-            </span>
-            <div>
-              <div className="brand-name">Demeter</div>
-              <div className="brand-sub">Calendar server</div>
-            </div>
-          </div>
-
-          <h2>Sign in</h2>
-          <p className="sub">
-            Sign in to your calendars. Any CalDAV client can use the same account.
-          </p>
-
-          <LoginForm config={config} onSuccess={onSuccess} />
+          <LoginForm config={config} onSuccess={onSuccess} headingId="login-form-title" />
           <div className="mt-6 flex items-center gap-2 text-[10px] text-base-content/35">
             <CalendarDays size={11} />
             <span>Your events stay in the database on this server.</span>
