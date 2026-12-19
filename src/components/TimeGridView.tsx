@@ -347,7 +347,7 @@ export function TimeGridView({
                     const showLocation = heightPx >= 46 && Boolean(segment.event.location);
                     const eventStyle: CSSProperties = {
                       top: (dragTop / 60) * HOUR_HEIGHT + 1,
-                      height: Math.max(17, heightPx),
+                      height: Math.max(20, heightPx),
                       left: `calc(${(segment.col / segment.cols) * 100}% + 2px)`,
                       width: `calc(${100 / segment.cols}% - 4px)`,
                       '--cal-color': segment.event.calendar.color,

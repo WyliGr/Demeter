@@ -86,7 +86,7 @@ export function YearView({ cursor, events, loading, onShowDay, onShowMonth }: Ye
                         aria-label={day.toDateString()}
                       >
                         <span className="year-cell-num">{day.getDate()}</span>
-                        {colors ? (
+                        {!outside && colors ? (
                           <span className="year-cell-dots" aria-hidden="true">
                             {colors.slice(0, 3).map((color) => (
                               <span key={color} className="year-dot" style={{ background: color }} />

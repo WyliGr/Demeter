@@ -14,7 +14,6 @@ import {
   formatMonthYear,
   formatWeekTitle,
   initials,
-  isSameDay,
 } from '../dates.ts';
 import { SearchBox } from './SearchBox.tsx';
 
@@ -69,9 +68,6 @@ export function TopBar(props: TopBarProps) {
         : view === 'week'
           ? formatWeekTitle(cursor)
           : formatDayLong(cursor);
-  const subtitle =
-    view === 'month' ? 'Month' : view === 'week' ? 'Week' : view === 'day' ? 'Day' : 'Year';
-
   return (
     <header className="topbar">
       <button
@@ -85,10 +81,6 @@ export function TopBar(props: TopBarProps) {
 
       <div className="topbar-heading min-w-0">
         <div className="topbar-title">{title}</div>
-        <div className="topbar-sub">
-          {subtitle}
-          {isSameDay(cursor, new Date()) ? ' · Today' : ''}
-        </div>
       </div>
 
       <div className="nav-cluster">
@@ -128,7 +120,7 @@ export function TopBar(props: TopBarProps) {
         ))}
       </div>
 
-      <div className="mx-1 hidden h-6 w-px bg-base-300 sm:block" />
+      <div className="mx-1 h-6 w-px bg-base-300 hide-mobile" />
 
       <button
         type="button"
@@ -182,7 +174,7 @@ export function TopBar(props: TopBarProps) {
 
       <button
         type="button"
-        className="btn btn-primary btn-sm ml-1 hidden md:inline-flex"
+        className="btn btn-primary btn-sm ml-1 hide-mobile"
         onClick={onNewEvent}
       >
         <Plus size={15} />
