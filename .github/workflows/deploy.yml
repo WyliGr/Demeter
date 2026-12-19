@@ -1,0 +1,72 @@
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: demeter-production
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  IMAGE_NAME: ghcr.io/wyligr/demeter
+
+jobs:
+  check:
+    name: Tests et build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run check
+
+  build:
+    name: Image Docker vers GHCR
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          platforms: linux/amd64
+          tags: |
+            ${{ env.IMAGE_NAME }}:sha-${{ github.sha }}
+            ${{ env.IMAGE_NAME }}:main
+          cache-from: type=gha,scope=demeter
+          cache-to: type=gha,mode=max,scope=demeter
+
+  deploy:
+    name: Deploiement LXC 157
+    needs: build
+    runs-on: [self-hosted, demeter-157]
+    timeout-minutes: 15
+    steps:
+      - name: Connexion GHCR
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+      - name: Deployer Demeter (backup, healthcheck, rollback auto)
+        env:
+          DEMETER_IMAGE: ${{ env.IMAGE_NAME }}:sha-${{ github.sha }}
+          DEMETER_COMMIT: ${{ github.sha }}
+        run: /usr/local/bin/demeter-deploy "$DEMETER_IMAGE" "$DEMETER_COMMIT"
+      - name: Deconnexion GHCR
+        if: always()
+        run: docker logout ghcr.io || true
