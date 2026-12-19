@@ -94,6 +94,7 @@ export default function App() {
   const [hidden, setHidden] = useState<string[]>(storedHidden);
   const [events, setEvents] = useState<UiEvent[]>([]);
   const [loadingEvents, setLoadingEvents] = useState(false);
+  const [eventsError, setEventsError] = useState('');
   const [eventsVersion, setEventsVersion] = useState(0);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -144,13 +145,17 @@ export default function App() {
         if (cancelled) return;
         const valid: Account[] = [];
         let failed = 0;
+        let expired = 0;
         settled.forEach((result) => {
           if (result.status === 'fulfilled') {
             valid.push(result.value);
-          } else if (!(result.reason instanceof ApiError && result.reason.status === 401)) {
+          } else if (result.reason instanceof ApiError && result.reason.status === 401) {
+            expired += 1;
+          } else {
             failed += 1;
           }
         });
+        if (expired > 0) addToast('Your session expired. Please sign in again.', 'info');
         if (failed > 0) addToast('Some accounts could not be loaded.', 'error');
         setAccounts(valid);
         if (valid.length > 0) {
@@ -222,11 +227,13 @@ export default function App() {
   useEffect(() => {
     if (bootState !== 'ready' || accounts.length === 0) {
       setEvents([]);
+      setEventsError('');
       return;
     }
     const hiddenSet = new Set(hiddenKey ? hiddenKey.split(',') : []);
     let cancelled = false;
     setLoadingEvents(true);
+    setEventsError('');
     (async () => {
       const unauthorized: Account[] = [];
       const settled = await Promise.allSettled(
@@ -282,7 +289,7 @@ export default function App() {
         );
         addToast('A connected account signed out. Add it again to keep its events.', 'error');
       }
-      if (failure) addToast(failure, 'error');
+      if (failure) setEventsError(failure);
     })();
     return () => {
       cancelled = true;
@@ -422,6 +429,12 @@ export default function App() {
         shiftPeriod(1);
       } else if (event.key === 'n' || event.key === 'c') {
         createNow();
+      } else if (event.key === '/') {
+        event.preventDefault();
+        const input = Array.from(
+          document.querySelectorAll<HTMLInputElement>('.search-input'),
+        ).find((element) => element.getClientRects().length > 0);
+        input?.focus();
       }
     };
     window.addEventListener('keydown', handler);
@@ -851,6 +864,7 @@ export default function App() {
         onLogout={(account) => removeAccount(account, true)}
         onSelectDate={selectDate}
         onActivateAccount={(id) => setActiveAccountId(id)}
+        onOpenSearchResult={openSearchResult}
         mobileOpen={sidebarOpen}
         onCloseMobile={() => setSidebarOpen(false)}
       />
@@ -875,6 +889,33 @@ export default function App() {
         />
 
         <div className="calendar-area">
+          {eventsError ? (
+            <div className="mb-2 flex items-center justify-between gap-2 rounded-lg border border-error/30 bg-error/10 px-3 py-1.5 text-xs">
+              <span className="min-w-0 flex-1 truncate">{eventsError}</span>
+              <button
+                type="button"
+                className="btn btn-ghost btn-xs shrink-0"
+                onClick={() => {
+                  setEventsError('');
+                  setEventsVersion((value) => value + 1);
+                }}
+              >
+                Retry
+              </button>
+            </div>
+          ) : null}
+          {allCalendars.length > 0 && hidden.length === allCalendars.length ? (
+            <div className="mb-2 flex items-center justify-between gap-2 rounded-lg border border-base-300 bg-base-200/60 px-3 py-1.5 text-xs text-base-content/60">
+              <span>All calendars are hidden.</span>
+              <button
+                type="button"
+                className="btn btn-ghost btn-xs shrink-0"
+                onClick={() => setHidden([])}
+              >
+                Show all
+              </button>
+            </div>
+          ) : null}
           {allCalendars.length === 0 ? (
             <div className="calendar-panel items-center justify-center p-10">
               <div className="empty-state">
@@ -972,7 +1013,7 @@ export default function App() {
           account={connectionAccount}
           config={config}
           onClose={() => setConnectionAccountId(null)}
-          onCopy={(message) => addToast(message, 'success')}
+          onNotify={(message, type) => addToast(message, type === 'warning' ? 'info' : type)}
         />
       ) : null}
 
@@ -996,7 +1037,6 @@ export default function App() {
           onClose={() => setImportTarget(null)}
           onDone={() => {
             setEventsVersion((value) => value + 1);
-            setImportTarget(null);
           }}
         />
       ) : null}
