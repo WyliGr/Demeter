@@ -9,7 +9,7 @@ services:
     environment:
       DEMETER_ADMIN_USERNAME: ${DEMETER_ADMIN_USERNAME:-admin}
       DEMETER_ADMIN_PASSWORD: ${DEMETER_ADMIN_PASSWORD:-}
-      DEMETER_ALLOW_SIGNUP: ${DEMETER_ALLOW_SIGNUP:-true}
+      DEMETER_ALLOW_SIGNUP: ${DEMETER_ALLOW_SIGNUP:-false}
       DEMETER_ALLOW_PRIVATE_FEEDS: ${DEMETER_ALLOW_PRIVATE_FEEDS:-false}
       DEMETER_PUBLIC_URL: ${DEMETER_PUBLIC_URL:-}
       DEMETER_SUBSCRIPTION_MINUTES: ${DEMETER_SUBSCRIPTION_MINUTES:-15}
@@ -18,7 +18,7 @@ services:
     volumes:
       - demeter-data:/data
     healthcheck:
-      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:5232/api/health"]
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:5232/api/health >/dev/null || exit 1"]
       interval: 30s
       timeout: 3s
       retries: 3

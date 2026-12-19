@@ -49,7 +49,7 @@ test('CalDAV server end to end', async (t) => {
   const admin = createUser(db, {
     username: 'admin',
     displayName: 'Admin',
-    passwordHash: hashPassword('secret123'),
+    passwordHash: await hashPassword('secret123'),
     timezone: 'UTC',
     isAdmin: true,
   });

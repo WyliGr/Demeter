@@ -1,4 +1,4 @@
-import { useMemo, useState, type CSSProperties } from 'react';
+import { useState, type CSSProperties } from 'react';
 import {
   AlignLeft,
   Bell,
@@ -55,14 +55,6 @@ export function EventModal({ draft, accounts, onClose, onSave, onDelete }: Event
   );
   const selected = selectedOwner?.calendars.find((calendar) => calendar.id === calendarId);
 
-  const durationMs = useMemo(() => {
-    const start = new Date(`${startParts.date}T${startParts.time}`);
-    const end = new Date(`${endParts.date}T${endParts.time}`);
-    const diff = end.getTime() - start.getTime();
-    return Number.isFinite(diff) && diff > 0 ? diff : 3_600_000;
-    // Baseline duration captured once: shifting the start moves the end by the same amount
-  }, []);
-
   function changeStart(next: { date?: string; time?: string }) {
     const nextStart = { ...startParts, ...next };
     // Changing the start moves the end by the same amount, so an event never ends before it starts
@@ -74,9 +66,13 @@ export function EventModal({ draft, accounts, onClose, onSave, onDelete }: Event
         date: dateKey(new Date(endMs + (Number.isFinite(shift) ? shift : 0))),
       });
     } else {
+      const prevStart = new Date(`${startParts.date}T${startParts.time}`).getTime();
+      const prevEnd = new Date(`${endParts.date}T${endParts.time}`).getTime();
+      const diff = prevEnd - prevStart;
+      const currentDurationMs = Number.isFinite(diff) && diff > 0 ? diff : 3_600_000;
       const startMs = new Date(`${nextStart.date}T${nextStart.time}`).getTime();
       if (Number.isFinite(startMs)) {
-        const end = new Date(startMs + durationMs);
+        const end = new Date(startMs + currentDurationMs);
         setEndParts({ date: dateKey(end), time: splitLocalFromDate(end).time });
       }
     }

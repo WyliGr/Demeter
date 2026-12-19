@@ -200,6 +200,27 @@ export function eventOccursOn(event: EventDto, day: Date): boolean {
   return start < dayEnd && end > dayStart;
 }
 
+/**
+ * Returns the first and last day indexes (relative to gridStart) that an event
+ * covers within a day grid, or null if the event is outside the grid or has a
+ * negative duration. Zero-duration events (start === end) cover only their
+ * start day.
+ */
+export function eventDaySpan(
+  event: EventDto,
+  gridStart: Date,
+  gridEnd: Date,
+): { firstIdx: number; lastIdx: number } | null {
+  const start = eventStart(event.start);
+  const end = eventEnd(event.end);
+  if (end < start || end <= gridStart || start >= gridEnd) return null;
+  const firstIdx = Math.max(0, dayDiff(gridStart, startOfDay(start)));
+  const lastEndDay = end > start ? startOfDay(new Date(end.getTime() - 1)) : startOfDay(start);
+  const lastIdx = dayDiff(gridStart, lastEndDay);
+  if (lastIdx < firstIdx) return null;
+  return { firstIdx, lastIdx };
+}
+
 export function eventSegmentForDay(
   event: EventDto,
   day: Date,

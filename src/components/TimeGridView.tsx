@@ -300,6 +300,7 @@ export function TimeGridView({
                   style={{ '--cal-color': event.calendar.color } as CSSProperties}
                   onClick={() => onEvent(event)}
                   title={event.title}
+                  aria-label={`${event.title}, all day, ${event.calendar.name}`}
                 >
                   {event.title}
                 </button>
@@ -310,8 +311,8 @@ export function TimeGridView({
       ) : null}
 
       <div className="time-scroll" ref={scrollRef}>
-        <div className="time-canvas">
-          <div className="time-gutter">
+        <div className="time-canvas" role="grid" aria-label="Time grid">
+          <div className="time-gutter" aria-hidden="true">
             {Array.from({ length: 23 }, (_, index) => index + 1).map((hour) => (
               <div
                 key={hour}
@@ -322,7 +323,7 @@ export function TimeGridView({
               </div>
             ))}
           </div>
-          <div className="time-days">
+          <div className="time-days" role="row">
             {days.map((day, dayIndex) => {
               const ghost = ghostFor(dayIndex);
               const today = isToday(day);
@@ -331,6 +332,8 @@ export function TimeGridView({
                 <div
                   key={day.toDateString()}
                   className={`time-day ${[0, 6].includes(day.getDay()) ? 'is-weekend' : ''}`}
+                  role="gridcell"
+                  aria-label={day.toDateString()}
                   onPointerDown={(event) => startDrag(event, dayIndex)}
                   onPointerMove={(event) => moveDrag_(event, dayIndex)}
                   onPointerUp={() => finishDrag(dayIndex)}
@@ -363,6 +366,7 @@ export function TimeGridView({
                           setMoveDrag(null);
                         }}
                         title={`${segment.event.title} · ${formatTime(eventStart(segment.event.start))}`}
+                        aria-label={`${segment.event.title}, ${segment.event.allDay ? 'all day' : `${formatTime(eventStart(segment.event.start))} – ${formatTime(eventEnd(segment.event.end))}`}, ${segment.event.calendar.name}`}
                       >
                         <div className="te-title">{segment.event.title}</div>
                         {showTime ? (

@@ -48,7 +48,7 @@ export function Modal({ children, onClose, className = '', labelledBy }: ModalPr
         {children}
       </div>
       <form method="dialog" className="modal-backdrop">
-        <button aria-label="Close dialog">close</button>
+        <button aria-label="Close dialog" tabIndex={-1}>close</button>
       </form>
     </dialog>
   );
