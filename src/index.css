@@ -281,10 +281,18 @@ textarea {
 }
 
 .topbar-heading {
-  flex: 0 1 auto;
+  flex: 0 0 auto;
   width: auto;
   max-width: min(360px, 34vw);
   min-width: 0;
+}
+
+@media (min-width: 961px) {
+  .topbar > div:has(> .search-box) {
+    flex: 0 1 200px;
+    min-width: 130px;
+    width: auto;
+  }
 }
 
 .topbar-title {
@@ -1894,6 +1902,7 @@ textarea {
   }
 
   .topbar-heading {
+    flex: 0 1 auto;
     width: auto;
     min-width: 0;
   }
