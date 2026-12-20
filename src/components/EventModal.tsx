@@ -1,4 +1,4 @@
-import { useState, type CSSProperties } from 'react';
+import { useState } from 'react';
 import {
   AlignLeft,
   Bell,
@@ -183,6 +183,12 @@ export function EventModal({ draft, accounts, onClose, onSave, onDelete }: Event
         </div>
       ) : null}
 
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          void save();
+        }}
+      >
       <input
         className="event-title-input"
         value={title}
@@ -192,23 +198,6 @@ export function EventModal({ draft, accounts, onClose, onSave, onDelete }: Event
         disabled={readOnly}
         maxLength={500}
       />
-      <div className="flex flex-wrap items-center gap-2 pb-3">
-        {selected ? (
-          <span
-            className="calendar-chip"
-            style={{ '--cal-color': selected.color } as CSSProperties}
-          >
-            <span className="h-1.5 w-1.5 rounded-full" style={{ background: selected.color }} />
-            {selected.name}
-          </span>
-        ) : null}
-        {draft.mode === 'edit' && draft.source === 'subscription' ? (
-          <span className="badge badge-ghost badge-xs text-base-content/50">Read-only</span>
-        ) : null}
-        {repeat !== 'none' && repeat !== 'custom' ? (
-          <span className="badge badge-ghost badge-xs text-base-content/50">Repeats {repeat}</span>
-        ) : null}
-      </div>
 
       <div className="border-t border-base-300/70">
         <div className="field-row">
@@ -224,7 +213,7 @@ export function EventModal({ draft, accounts, onClose, onSave, onDelete }: Event
               </div>
             ) : (
               <select
-                className="select select-sm w-full border-0 bg-transparent px-0 font-medium shadow-none focus:outline-none"
+                className="select select-sm w-full border-0 bg-transparent px-0 font-medium shadow-none"
                 value={calendarId}
                 onChange={(event) => {
                   const next = calendars.find((item) => item.calendar.id === event.target.value);
@@ -241,17 +230,6 @@ export function EventModal({ draft, accounts, onClose, onSave, onDelete }: Event
               </select>
             )}
           </div>
-          {!readOnly ? (
-            <label className="flex cursor-pointer items-center gap-2 text-xs text-base-content/60">
-              <input
-                type="checkbox"
-                className="checkbox checkbox-sm checkbox-primary rounded-[4px]"
-                checked={allDay}
-                onChange={(event) => toggleAllDay(event.target.checked)}
-              />
-              All day
-            </label>
-          ) : null}
         </div>
 
         <div className="field-row !items-start">
@@ -294,6 +272,17 @@ export function EventModal({ draft, accounts, onClose, onSave, onDelete }: Event
               ) : null}
             </div>
           </div>
+          {!readOnly ? (
+            <label className="mt-1 flex cursor-pointer items-center gap-2 text-xs text-base-content/60">
+              <input
+                type="checkbox"
+                className="checkbox checkbox-sm checkbox-primary rounded-[4px]"
+                checked={allDay}
+                onChange={(event) => toggleAllDay(event.target.checked)}
+              />
+              All day
+            </label>
+          ) : null}
         </div>
 
         <div className="field-row">
@@ -303,7 +292,7 @@ export function EventModal({ draft, accounts, onClose, onSave, onDelete }: Event
           <div className="flex-1">
             <span className="field-label">Repeat</span>
             <select
-              className="select select-sm w-full border-0 bg-transparent px-0 font-medium shadow-none focus:outline-none"
+              className="select select-sm w-full border-0 bg-transparent px-0 font-medium shadow-none"
               value={repeat}
               onChange={(event) => setRepeat(event.target.value)}
               disabled={readOnly}
@@ -330,7 +319,7 @@ export function EventModal({ draft, accounts, onClose, onSave, onDelete }: Event
           <div className="flex-1">
             <span className="field-label">Reminder</span>
             <select
-              className="select select-sm w-full border-0 bg-transparent px-0 font-medium shadow-none focus:outline-none"
+              className="select select-sm w-full border-0 bg-transparent px-0 font-medium shadow-none"
               value={reminder}
               onChange={(event) => setReminder(event.target.value)}
               disabled={readOnly}
@@ -346,6 +335,7 @@ export function EventModal({ draft, accounts, onClose, onSave, onDelete }: Event
               <option value="1440">1 day before</option>
             </select>
             {draft.mode === 'edit' &&
+            isSeries &&
             draft.reminder !== null &&
             reminder !== '' &&
             Number(reminder) !== draft.reminder ? (
@@ -356,38 +346,48 @@ export function EventModal({ draft, accounts, onClose, onSave, onDelete }: Event
           </div>
         </div>
 
-        <div className="field-row">
-          <span className="field-icon">
-            <MapPin size={14} />
-          </span>
-          <div className="flex-1">
-            <span className="field-label">Location</span>
-            <input
-              className="input input-sm w-full border-0 bg-transparent px-0 shadow-none"
-              value={location}
-              onChange={(event) => setLocation(event.target.value)}
-              placeholder="Add a place"
-              disabled={readOnly}
-            />
+        {!readOnly || location ? (
+          <div className="field-row">
+            <span className="field-icon">
+              <MapPin size={14} />
+            </span>
+            <div className="flex-1">
+              <span className="field-label">Location</span>
+              {readOnly ? (
+                <div className="py-1 text-sm">{location}</div>
+              ) : (
+                <input
+                  className="input input-sm w-full border-0 bg-transparent px-0 shadow-none"
+                  value={location}
+                  onChange={(event) => setLocation(event.target.value)}
+                  placeholder="Add a place"
+                />
+              )}
+            </div>
           </div>
-        </div>
+        ) : null}
 
-        <div className="field-row !items-start">
-          <span className="field-icon">
-            <AlignLeft size={14} />
-          </span>
-          <div className="flex-1">
-            <span className="field-label">Description</span>
-            <textarea
-              className="textarea textarea-ghost w-full resize-none px-0 text-sm"
-              rows={4}
-              value={description}
-              onChange={(event) => setDescription(event.target.value)}
-              placeholder="Add notes, links or an agenda"
-              disabled={readOnly}
-            />
+        {!readOnly || description ? (
+          <div className="field-row !items-start">
+            <span className="field-icon">
+              <AlignLeft size={14} />
+            </span>
+            <div className="flex-1">
+              <span className="field-label">Description</span>
+              {readOnly ? (
+                <div className="py-1 text-sm whitespace-pre-wrap">{description}</div>
+              ) : (
+                <textarea
+                  className="textarea textarea-ghost w-full resize-none px-0 text-sm"
+                  rows={4}
+                  value={description}
+                  onChange={(event) => setDescription(event.target.value)}
+                  placeholder="Add notes, links or an agenda"
+                />
+              )}
+            </div>
           </div>
-        </div>
+        ) : null}
       </div>
 
       {error ? <div className="alert alert-error alert-soft mt-3 py-2 text-xs">{error}</div> : null}
@@ -417,13 +417,14 @@ export function EventModal({ draft, accounts, onClose, onSave, onDelete }: Event
             {readOnly ? 'Close' : 'Cancel'}
           </button>
           {!readOnly ? (
-            <button type="button" className="btn btn-primary btn-sm" onClick={save} disabled={busy}>
+            <button type="submit" className="btn btn-primary btn-sm" disabled={busy}>
               {busy ? <span className="loading loading-spinner loading-xs" /> : null}
               {draft.mode === 'create' ? 'Create event' : 'Save changes'}
             </button>
           ) : null}
         </div>
       </div>
+      </form>
 
       {!readOnly && !allDay ? (
         <p className="mt-3 text-right text-[10px] text-base-content/30">

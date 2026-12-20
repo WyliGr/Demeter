@@ -6,9 +6,10 @@ interface ModalProps {
   onClose: () => void;
   className?: string;
   labelledBy?: string;
+  canClose?: boolean;
 }
 
-export function Modal({ children, onClose, className = '', labelledBy }: ModalProps) {
+export function Modal({ children, onClose, className = '', labelledBy, canClose = true }: ModalProps) {
   const ref = useRef<HTMLDialogElement>(null);
   const selfClosing = useRef(false);
 
@@ -30,26 +31,32 @@ export function Modal({ children, onClose, className = '', labelledBy }: ModalPr
       aria-labelledby={labelledBy}
       onCancel={(event) => {
         event.preventDefault();
-        onClose();
+        if (canClose) onClose();
       }}
       onClose={() => {
-        if (!selfClosing.current) onClose();
+        if (!selfClosing.current && canClose) onClose();
       }}
     >
-      <div className={`modal-box max-h-[90dvh] overflow-y-auto ${className}`}>
-        <button
-          type="button"
-          className="btn btn-ghost btn-xs btn-square absolute right-3 top-3 z-10 text-base-content/40 hover:text-base-content"
-          onClick={onClose}
-          aria-label="Close"
-        >
-          <X size={15} />
-        </button>
+      <div className={`modal-box max-h-[90dvh] overflow-y-auto pr-10 ${className}`}>
+        {canClose ? (
+          <button
+            type="button"
+            className="btn btn-ghost h-8 w-8 absolute right-3 top-3 z-10 text-base-content/40 hover:text-base-content"
+            onClick={onClose}
+            aria-label="Close"
+          >
+            <X size={15} />
+          </button>
+        ) : null}
         {children}
       </div>
-      <form method="dialog" className="modal-backdrop">
-        <button aria-label="Close dialog" tabIndex={-1}>close</button>
-      </form>
+      {canClose ? (
+        <form method="dialog" className="modal-backdrop">
+          <button aria-label="Close dialog" tabIndex={-1}>close</button>
+        </form>
+      ) : (
+        <div className="modal-backdrop" />
+      )}
     </dialog>
   );
 }

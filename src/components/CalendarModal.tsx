@@ -140,6 +140,12 @@ export function CalendarModal(props: CalendarModalProps) {
           : 'Create a local calendar or mirror an ICS feed. Both show up in CalDAV clients.'}
       </p>
 
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          void save();
+        }}
+      >
       {!isEditing ? (
         <div role="tablist" className="tabs tabs-box mb-4 w-full">
           <button
@@ -278,12 +284,13 @@ export function CalendarModal(props: CalendarModalProps) {
           <button type="button" className="btn btn-ghost btn-sm" onClick={onClose} disabled={busy}>
             Cancel
           </button>
-          <button type="button" className="btn btn-primary btn-sm" onClick={save} disabled={busy}>
+          <button type="submit" className="btn btn-primary btn-sm" disabled={busy}>
             {busy ? <span className="loading loading-spinner loading-xs" /> : null}
             {editing ? 'Save' : isSubscription ? 'Add subscription' : 'Create calendar'}
           </button>
         </div>
       </div>
+      </form>
     </Modal>
   );
 }

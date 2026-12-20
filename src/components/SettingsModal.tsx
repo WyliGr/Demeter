@@ -100,6 +100,12 @@ export function SettingsModal({ account, onClose, onSaved }: SettingsModalProps)
       </h2>
       <p className="mt-1 mb-2 text-xs text-base-content/50">@{account.user.username}</p>
 
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          void save();
+        }}
+      >
       <section className="settings-section">
         <h3 className="settings-heading">
           <UserRound size={13} /> Profile
@@ -225,12 +231,13 @@ export function SettingsModal({ account, onClose, onSaved }: SettingsModalProps)
           <button type="button" className="btn btn-ghost btn-sm" onClick={onClose} disabled={busy}>
             Close
           </button>
-          <button type="button" className="btn btn-primary btn-sm" onClick={save} disabled={busy}>
+          <button type="submit" className="btn btn-primary btn-sm" disabled={busy}>
             {busy ? <span className="loading loading-spinner loading-xs" /> : null}
             Save changes
           </button>
         </div>
       </div>
+      </form>
     </Modal>
   );
 }

@@ -1,23 +1,23 @@
 export const CALENDAR_COLORS = [
-  '#2f8f5f',
-  '#d05a34',
-  '#b57d0e',
-  '#1f7f94',
+  '#2a7d4f',
+  '#bc512f',
+  '#96670c',
+  '#1e7a8e',
   '#7357c5',
   '#b5457a',
-  '#5b8f22',
+  '#4f7a1e',
   '#2f66cc',
 ];
 
 export const AVATAR_COLORS = [
-  '#2f8f5f',
-  '#d05a34',
-  '#1f7f94',
+  '#2a7d4f',
+  '#bc512f',
+  '#1e7a8e',
   '#7357c5',
   '#b5457a',
   '#2f66cc',
-  '#5b8f22',
-  '#b57d0e',
+  '#4f7a1e',
+  '#96670c',
 ];
 
 export function accountColor(id: number): string {

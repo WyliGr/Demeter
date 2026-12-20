@@ -14,6 +14,7 @@ export function UsersModal({ account, onClose }: UsersModalProps) {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
+  const [listLoading, setListLoading] = useState(true);
   const [showCreate, setShowCreate] = useState(false);
   const [newUser, setNewUser] = useState({
     username: '',
@@ -26,12 +27,15 @@ export function UsersModal({ account, onClose }: UsersModalProps) {
   const [deleteTarget, setDeleteTarget] = useState<number | null>(null);
 
   const load = useCallback(async () => {
+    setListLoading(true);
     try {
       const result = await api.users(account.token);
       setUsers(result.users);
       setError('');
     } catch (caught) {
       setError(caught instanceof ApiError ? caught.message : 'Could not load users');
+    } finally {
+      setListLoading(false);
     }
   }, [account.token]);
 
@@ -174,9 +178,22 @@ export function UsersModal({ account, onClose }: UsersModalProps) {
 
       <div className="overflow-x-auto rounded-xl border border-base-300">
         {!users ? (
-          <div className="flex items-center justify-center p-8">
-            <span className="loading loading-spinner loading-sm text-base-content/40" />
-          </div>
+          error && !listLoading ? (
+            <div className="flex flex-col items-center gap-2 p-8 text-center">
+              <p className="text-xs text-base-content/55">{error}</p>
+              <button
+                type="button"
+                className="btn btn-ghost btn-xs"
+                onClick={() => void load()}
+              >
+                Retry
+              </button>
+            </div>
+          ) : (
+            <div className="flex items-center justify-center p-8">
+              <span className="loading loading-spinner loading-sm text-base-content/40" />
+            </div>
+          )
         ) : users.length === 0 ? (
           <div className="p-6 text-center text-xs text-base-content/45">No users yet.</div>
         ) : (

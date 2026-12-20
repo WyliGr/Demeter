@@ -16,7 +16,7 @@ import {
   UserPlus,
   Users,
 } from 'lucide-react';
-import type { Account, Calendar } from '../types.ts';
+import type { Account, Calendar, UiEvent } from '../types.ts';
 import { accountColor } from '../colors.ts';
 import {
   addDays,
@@ -30,6 +30,7 @@ import {
   WEEKDAYS,
 } from '../dates.ts';
 import { Logo } from './Logo.tsx';
+import { SearchBox } from './SearchBox.tsx';
 
 interface SidebarProps {
   accounts: Account[];
@@ -52,6 +53,7 @@ interface SidebarProps {
   onLogout: (account: Account) => void;
   onSelectDate: (date: Date) => void;
   onActivateAccount: (accountId: number) => void;
+  onOpenSearchResult: (event: UiEvent) => void;
   mobileOpen: boolean;
   onCloseMobile: () => void;
 }
@@ -254,7 +256,6 @@ export function Sidebar(props: SidebarProps) {
     activeAccountId,
     cursor,
     onToggleCalendar,
-    onNewEvent,
     onNewCalendar,
     onEditCalendar,
     onRefreshCalendar,
@@ -269,6 +270,7 @@ export function Sidebar(props: SidebarProps) {
     onLogout,
     onSelectDate,
     onActivateAccount,
+    onOpenSearchResult,
     mobileOpen,
     onCloseMobile,
   } = props;
@@ -315,7 +317,7 @@ export function Sidebar(props: SidebarProps) {
           </div>
           <button
             type="button"
-            className="btn btn-ghost btn-xs btn-square lg:hidden"
+            className="btn btn-ghost btn-xs btn-square mobile-only"
             onClick={onCloseMobile}
             aria-label="Close sidebar"
           >
@@ -323,10 +325,9 @@ export function Sidebar(props: SidebarProps) {
           </button>
         </div>
 
-        <button type="button" className="btn btn-primary btn-sm mb-2 w-full" onClick={onNewEvent}>
-          <Plus size={15} />
-          New event
-        </button>
+        <div className="px-1 pb-2 [@media(min-width:961px)]:hidden">
+          <SearchBox accounts={accounts} onSelect={onOpenSearchResult} />
+        </div>
 
         <MiniMonth cursor={cursor} onSelectDate={onSelectDate} />
 
