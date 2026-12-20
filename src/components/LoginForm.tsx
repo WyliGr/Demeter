@@ -8,9 +8,10 @@ interface LoginFormProps {
   onSuccess: (result: LoginResponse) => void | Promise<void>;
   onCancel?: () => void;
   compact?: boolean;
+  headingId?: string;
 }
 
-export function LoginForm({ config, onSuccess, onCancel, compact = false }: LoginFormProps) {
+export function LoginForm({ config, onSuccess, onCancel, compact = false, headingId }: LoginFormProps) {
   const [mode, setMode] = useState<'login' | 'signup'>('login');
   const [username, setUsername] = useState('');
   const [displayName, setDisplayName] = useState('');
@@ -52,18 +53,21 @@ export function LoginForm({ config, onSuccess, onCancel, compact = false }: Logi
 
   return (
     <form onSubmit={submit} className={compact ? '' : 'mt-1'}>
-      {!compact ? null : (
-        <div className="mb-4">
-          <h2 className="text-[20px] font-semibold tracking-[-0.03em]">
-            {mode === 'login' ? 'Add another account' : 'Create an account'}
-          </h2>
+      <div className={compact ? 'mb-4' : 'mb-6'}>
+        <h2
+          id={headingId}
+          className={compact ? 'text-[20px] font-semibold tracking-[-0.03em]' : undefined}
+        >
+          {mode === 'login' ? (compact ? 'Add an account' : 'Sign in') : 'Create an account'}
+        </h2>
+        {compact ? (
           <p className="mt-1 text-xs text-base-content/50">
             {mode === 'login'
               ? 'Sign in to show its calendars alongside your others.'
               : 'Your account stays on your own server.'}
           </p>
-        </div>
-      )}
+        ) : null}
+      </div>
 
       <div className="space-y-3.5">
         <label className="block">

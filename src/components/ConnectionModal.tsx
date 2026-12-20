@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   Bot,
   Calendar as CalendarIcon,
+  Check,
   Copy,
   KeyRound,
   Pencil,
@@ -14,11 +15,13 @@ import { api, ApiError } from '../api.ts';
 import type { Account, ApiToken, ApiTokenScope, Calendar, ServerConfig } from '../types.ts';
 import { Modal } from './Modal.tsx';
 
+type NotifyType = 'info' | 'success' | 'error' | 'warning';
+
 interface ConnectionModalProps {
   account: Account;
   config: ServerConfig;
   onClose: () => void;
-  onCopy: (message: string) => void;
+  onNotify: (message: string, type: NotifyType) => void;
 }
 
 type Tab = 'caldav' | 'mcp';
@@ -123,11 +126,12 @@ function isExpired(value: number | null): boolean {
 
 function CopyField({
   value,
-  onCopy,
+  onNotify,
 }: {
   value: string;
-  onCopy: (message: string) => void;
+  onNotify: (message: string, type: NotifyType) => void;
 }) {
+  const [copied, setCopied] = useState(false);
   return (
     <div className="copy-field">
       <code title={value}>{value}</code>
@@ -137,20 +141,22 @@ function CopyField({
         onClick={async () => {
           try {
             await navigator.clipboard.writeText(value);
-            onCopy('Copied to clipboard');
+            setCopied(true);
+            window.setTimeout(() => setCopied(false), 1500);
+            onNotify('Copied to clipboard', 'success');
           } catch {
-            onCopy('Copy failed. Select the address manually.');
+            onNotify('Copy failed. Select the address manually.', 'error');
           }
         }}
         aria-label="Copy"
       >
-        <Copy size={12} />
+        {copied ? <Check size={12} /> : <Copy size={12} />}
       </button>
     </div>
   );
 }
 
-export function ConnectionModal({ account, config, onClose, onCopy }: ConnectionModalProps) {
+export function ConnectionModal({ account, config, onClose, onNotify }: ConnectionModalProps) {
   const base = (config.publicUrl || window.location.origin).replace(/\/+$/, '');
   const serverUrl = `${base}/`;
   const homeUrl = `${base}/calendars/${encodeURIComponent(account.user.username)}/`;
@@ -199,9 +205,9 @@ export function ConnectionModal({ account, config, onClose, onCopy }: Connection
   async function copyValue(value: string, message: string) {
     try {
       await navigator.clipboard.writeText(value);
-      onCopy(message);
+      onNotify(message, 'success');
     } catch {
-      onCopy('Copy failed. Select the text manually.');
+      onNotify('Copy failed. Select the text manually.', 'error');
     }
   }
 
@@ -237,7 +243,7 @@ export function ConnectionModal({ account, config, onClose, onCopy }: Connection
         (current ?? []).map((entry) => (entry.id === id ? result.apiToken : entry)),
       );
       setEditTarget(null);
-      onCopy('Token calendars updated');
+      onNotify('Token calendars updated', 'success');
     } catch (caught) {
       setListError(caught instanceof ApiError ? caught.message : 'Could not update token calendars');
     } finally {
@@ -267,7 +273,7 @@ export function ConnectionModal({ account, config, onClose, onCopy }: Connection
       setIssued(result);
       setTokens((current) => [result.apiToken, ...(current ?? [])]);
       setName('');
-      onCopy('API token created');
+      onNotify('API token created', 'success');
     } catch (caught) {
       setFormError(caught instanceof ApiError ? caught.message : 'Could not create the token');
     } finally {
@@ -283,7 +289,7 @@ export function ConnectionModal({ account, config, onClose, onCopy }: Connection
       setTokens((current) => (current ?? []).filter((entry) => entry.id !== id));
       setIssued((current) => (current?.apiToken.id === id ? null : current));
       setRevokeTarget(null);
-      onCopy('API token revoked');
+      onNotify('API token revoked', 'success');
     } catch (caught) {
       setListError(caught instanceof ApiError ? caught.message : 'Could not revoke the token');
     } finally {
@@ -346,11 +352,11 @@ export function ConnectionModal({ account, config, onClose, onCopy }: Connection
         <div className="space-y-3">
           <div>
             <span className="field-label">Server URL</span>
-            <CopyField value={serverUrl} onCopy={onCopy} />
+            <CopyField value={serverUrl} onNotify={onNotify} />
           </div>
           <div>
             <span className="field-label">Calendar home</span>
-            <CopyField value={homeUrl} onCopy={onCopy} />
+            <CopyField value={homeUrl} onNotify={onNotify} />
           </div>
           <div className="grid grid-cols-2 gap-2">
             <div className="rounded-lg border border-base-300 bg-base-200/50 px-3 py-2">
@@ -402,7 +408,7 @@ export function ConnectionModal({ account, config, onClose, onCopy }: Connection
 
           <div>
             <span className="field-label">MCP server URL</span>
-            <CopyField value={mcpUrl} onCopy={onCopy} />
+            <CopyField value={mcpUrl} onNotify={onNotify} />
           </div>
 
           <div className="rounded-xl border border-base-300 bg-base-200/40 p-3">
@@ -467,7 +473,6 @@ export function ConnectionModal({ account, config, onClose, onCopy }: Connection
                   className="btn btn-primary btn-sm"
                   disabled={
                     busy ||
-                    !name.trim() ||
                     (calendarMode === 'selected' && selectedCalendarIds.length === 0)
                   }
                 >
@@ -545,9 +550,22 @@ export function ConnectionModal({ account, config, onClose, onCopy }: Connection
           ) : null}
 
           {tokens === null ? (
-            <div className="flex items-center justify-center rounded-xl border border-base-300 p-6">
-              <span className="loading loading-spinner loading-sm text-base-content/40" />
-            </div>
+            listError && !listLoading ? (
+              <div className="flex flex-col items-center gap-2 rounded-xl border border-base-300 p-6 text-center">
+                <p className="text-xs text-base-content/55">{listError}</p>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-xs"
+                  onClick={() => void loadTokens()}
+                >
+                  Retry
+                </button>
+              </div>
+            ) : (
+              <div className="flex items-center justify-center rounded-xl border border-base-300 p-6">
+                <span className="loading loading-spinner loading-sm text-base-content/40" />
+              </div>
+            )
           ) : tokens.length === 0 ? (
             <div className="rounded-xl border border-dashed border-base-300 px-3 py-6 text-center text-[11px] text-base-content/45">
               No API tokens yet. Generate one above to connect an agent.
@@ -708,7 +726,7 @@ export function ConnectionModal({ account, config, onClose, onCopy }: Connection
       )}
 
       <div className="modal-action mt-5">
-        <button type="button" className="btn btn-primary btn-sm" onClick={onClose}>
+        <button type="button" className="btn btn-ghost btn-sm" onClick={onClose}>
           Done
         </button>
       </div>
